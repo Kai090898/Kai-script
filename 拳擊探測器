@@ -238,13 +238,44 @@ task.spawn(function()
   task.wait(3)
  end
 end)
+-- Hatch mode: observe visible result UI only.
+local hatchPrevious={}
+local function sampleHatch()
+ local current={}
+ for _,o in ipairs(pg:GetDescendants()) do
+  if not o:IsDescendantOf(gui) and (o:IsA("TextLabel") or o:IsA("TextButton")) and shown(o) then
+   local path=o:GetFullName()
+   local n=path:lower()
+   if n:find("hatch",1,true) or n:find("egg",1,true) or n:find("petresult",1,true) or n:find("petreveal",1,true) then
+    local t=o.Text
+    if t~="" then current[path.." | "..t]=true end
+   end
+  end
+ end
+ local count=0
+ for k in pairs(current) do
+  if not hatchPrevious[k] and count<60 then timed("[孵蛋介面] "..k);count+=1 end
+ end
+ if count==60 then timed("本次取樣已達60筆上限") end
+ hatchPrevious=current
+end
+task.spawn(function()
+ while running do
+  if mode=="Hatch" then
+   local ok,err=pcall(sampleHatch)
+   if not ok then timed("取樣錯誤 "..tostring(err)) end
+  end
+  task.wait(0.25)
+ end
+end)
 table.insert(connections,modeButton.Activated:Connect(function()
  if not running then return end
- mode=mode=="UGC" and "Dungeon" or mode=="Dungeon" and "Luck" or "UGC"
+ mode=mode=="UGC" and "Dungeon" or mode=="Dungeon" and "Luck" or mode=="Luck" and "Hatch" or "UGC"
+ hatchPrevious={}
  luckPrevious={}
- lines={mode=="UGC" and "UGC 介面觀察報告" or mode=="Dungeon" and "副本三層觀察報告" or "PetLuck 唯讀觀察報告"}
+ lines={mode=="UGC" and "UGC 介面觀察報告" or mode=="Dungeon" and "副本三層觀察報告" or mode=="Luck" and "PetLuck 唯讀觀察報告" or "孵蛋介面觀察報告"}
  started=os.clock()
- modeButton.Text=mode=="UGC" and "切換至副本模式" or mode=="Dungeon" and "切換至運氣模式" or "切換至UGC模式"
+ modeButton.Text=mode=="UGC" and "切換至副本模式" or mode=="Dungeon" and "切換至運氣模式" or mode=="Luck" and "切換至孵蛋模式" or "切換至UGC模式"
  status.Text="感應中｜"..mode
  for _,o in ipairs(pg:GetChildren()) do
   if o:IsA("ScreenGui") and o~=gui then
