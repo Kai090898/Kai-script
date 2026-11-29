@@ -1236,28 +1236,75 @@ end
 
 -- ===== 今日 UGC：原生按鈕快捷入口 =====
 UGCTab:CreateSection("今日 UGC")
-UGCTab:CreateButton({Name="開啟今日 UGC",Callback=function()
-    local pg=LocalPlayer:FindFirstChild("PlayerGui")
-    local main=pg and pg:FindFirstChild("MainUi")
-    local btn=main and main:FindFirstChild("AxolotlQuest")
-    if not btn or not btn:IsA("GuiButton") then
-        notify("今日 UGC","找不到已確認的原生按鈕，請使用遊戲原本的入口",5)
-        return
-    end
-    local root=pg:FindFirstChild("AxolotlQuest")
-    if root and root:IsA("ScreenGui") and root.Enabled then return end
-    if type(firesignal)~="function" then
-        notify("今日 UGC","目前環境不支援原生按鈕事件，請手動開啟",5)
-        return
-    end
-    local ok=pcall(function() firesignal(btn.Activated) end)
-    if not ok then notify("今日 UGC","無法觸發原生按鈕，請手動開啟",5);return end
-    task.delay(0.5,function()
-        if not (root and root.Parent and root:IsA("ScreenGui") and root.Enabled) then
-            notify("今日 UGC","尚未確認視窗開啟，請使用遊戲原本的入口",5)
+do
+    local function shown(obj)
+        while obj do
+            if obj:IsA("GuiObject") and not obj.Visible then return false end
+            if obj:IsA("ScreenGui") and not obj.Enabled then return false end
+            obj=obj.Parent
         end
-    end)
-end})
+        return true
+    end
+    local function openNative(pg,btn,roots)
+        for _,name in ipairs(roots) do
+            local root=pg:FindFirstChild(name)
+            if root and root:IsA("ScreenGui") and root.Enabled then return end
+        end
+        if not btn or not btn:IsA("GuiButton") or type(firesignal)~="function" then
+            notify("UGC","找不到可用的原生入口，請手動開啟",5)
+            return
+        end
+        local ok=pcall(function() firesignal(btn.Activated) end)
+        if not ok then notify("UGC","無法觸發原生入口",5);return end
+        task.delay(0.8,function()
+            for _,name in ipairs(roots) do
+                local root=pg:FindFirstChild(name)
+                if root and root:IsA("ScreenGui") and root.Enabled then return end
+            end
+            notify("UGC","尚未確認視窗開啟，請使用遊戲原本的入口",5)
+        end)
+    end
+    UGCTab:CreateButton({Name="開啟今日 UGC（自動辨識）",Callback=function()
+        local pg=LocalPlayer:FindFirstChild("PlayerGui")
+        local main=pg and pg:FindFirstChild("MainUi")
+        if not main then return end
+        local candidates={}
+        for _,btn in ipairs(main:GetChildren()) do
+            local n=btn.Name:lower()
+            if btn:IsA("GuiButton") and shown(btn) and n~="ugctasks" and
+                (n:find("quest",1,true) or n:find("ugc",1,true)) then
+                local root=pg:FindFirstChild(btn.Name)
+                if root and root:IsA("ScreenGui") and root:FindFirstChild("Frame") and
+                    root.Frame:FindFirstChild("UGCName") then
+                    local marked=false
+                    for _,d in ipairs(btn:GetDescendants()) do
+                        if d:IsA("TextLabel") and shown(d) then
+                            local t=d.Text:upper():gsub("%s","")
+                            if t=="NEW" or t=="NEW!" or t=="全新" or t=="全新！" then marked=true;break end
+                        end
+                    end
+                    table.insert(candidates,{btn=btn,marked=marked})
+                end
+            end
+        end
+        local marked={}
+        for _,c in ipairs(candidates) do if c.marked then table.insert(marked,c) end end
+        local pool=#marked>0 and marked or candidates
+        if #pool~=1 then
+            notify("今日 UGC","無法唯一辨識今日入口，請使用全部 UGC 任務列表",5)
+            return
+        end
+        local btn=pool[1].btn
+        openNative(pg,btn,{btn.Name})
+    end})
+    UGCTab:CreateSection("其他 UGC 任務")
+    UGCTab:CreateButton({Name="開啟全部 UGC 任務列表",Callback=function()
+        local pg=LocalPlayer:FindFirstChild("PlayerGui")
+        local main=pg and pg:FindFirstChild("MainUi")
+        if not main then return end
+        openNative(pg,main:FindFirstChild("UGCTasks"),{"UGCTasks"})
+    end})
+end
 
 -- ====================================================================
 --  傳送
