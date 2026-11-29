@@ -8,7 +8,7 @@ local old=pg:FindFirstChild(gui.Name)
 if old then old:Destroy() end
 gui.Parent=pg
 local panel=Instance.new("Frame")
-panel.Size=UDim2.fromOffset(260,160)
+panel.Size=UDim2.fromOffset(260,200)
 panel.Position=UDim2.new(0,12,0.5,-80)
 panel.BackgroundColor3=Color3.fromRGB(28,35,48)
 panel.Parent=gui
@@ -24,14 +24,17 @@ local function label(class,y,h,txt)
  o.Parent=panel
  return o
 end
-local status=label("TextLabel",8,55,"感應中｜觀察怪物及位置")
+local status=label("TextLabel",8,55,"感應中｜UGC 介面")
 local finish=label("TextButton",70,36,"結束感應並複製")
 local close=label("TextButton",112,36,"關閉感應器")
-local lines={"副本三層觀察報告"}
+local modeButton=label("TextButton",154,36,"切換至副本模式")
+local mode="UGC"
+local lines={"UGC 介面觀察報告"}
 local connections={}
 local running=true
 local function log(t)
  if not running then return end
+ if #lines>=5000 then status.Text="已達記錄上限，請結束並複製";return end
  table.insert(lines,t)
  status.Text="感應中｜已記錄 "..(#lines-1).." 個事件"
 end
@@ -42,7 +45,7 @@ local function watch(o)
  local name=o:GetFullName()
  if not (name:find("DungeonFinishUI",1,true) or name:find("DungeonMain",1,true)) then return end
  watched[o]=true
- local function record(t) log(string.format("%.2fs ",os.clock()-started)..o:GetFullName().." "..t) end
+ local function record(t) if mode~="Dungeon" then return end; log(string.format("%.2fs ",os.clock()-started)..o:GetFullName().." "..t) end
  local function prop(p)
   local ok,v=pcall(function() return o[p] end)
   if not ok then return end
@@ -60,7 +63,7 @@ local function watch(o)
 end
 for _,o in ipairs(pg:GetDescendants()) do watch(o) end
 table.insert(connections,pg.DescendantAdded:Connect(watch))
-table.insert(connections,pg.DescendantRemoving:Connect(function(o) if watched[o] then log(string.format("%.2fs removed ",os.clock()-started)..o:GetFullName()) end end))
+table.insert(connections,pg.DescendantRemoving:Connect(function(o) if mode=="Dungeon" and watched[o] then log(string.format("%.2fs removed ",os.clock()-started)..o:GetFullName()) end end))
 -- Read-only world observations, sampled once per second.
 local player=game:GetService("Players").LocalPlayer
 local previous={}
@@ -117,11 +120,88 @@ local function sample()
 end
 task.spawn(function()
  while running do
-  local ok,err=pcall(sample)
-  if not ok then timed("取樣錯誤 "..tostring(err));break end
+  if mode=="Dungeon" then
+   local ok,err=pcall(sample)
+   if not ok then timed("取樣錯誤 "..tostring(err)) end
+  end
   task.wait(1)
  end
 end)
+-- UGC mode: passive GUI observation only.
+local ugcWatched=setmetatable({}, {__mode="k"})
+local function relevant(o)
+ local n=o:GetFullName():lower()
+ return n:find("ugc",1,true) or n:find("quest",1,true) or n:find("axolotl",1,true) or n:find("summer",1,true)
+end
+local function shown(o)
+ while o and o~=pg do
+  if o:IsA("GuiObject") and not o.Visible then return false end
+  if o:IsA("ScreenGui") and not o.Enabled then return false end
+  o=o.Parent
+ end
+ return o==pg
+end
+local function ugcLog(o,msg)
+ if mode=="UGC" then timed(o:GetFullName().." "..msg) end
+end
+local function snapshot(root)
+ if not root or not shown(root) then return end
+ for _,o in ipairs(root:GetDescendants()) do
+  if (o:IsA("TextLabel") or o:IsA("TextButton")) and shown(o) and o.Text~="" then
+   ugcLog(o,"Text="..o.Text)
+  end
+ end
+end
+local function watchUGC(o)
+ if ugcWatched[o] or o:IsDescendantOf(gui) or o==gui then return end
+ ugcWatched[o]=true
+ local function prop(p,initial)
+  local function changed()
+   ugcLog(o,p.."="..tostring(o[p]))
+   if (p=="Enabled" or p=="Visible") and o[p] and shown(o) then
+    if o:IsA("ScreenGui") or relevant(o) then snapshot(o) end
+   end
+  end
+  if initial then ugcLog(o,p.."="..tostring(o[p])) end
+  table.insert(connections,o:GetPropertyChangedSignal(p):Connect(changed))
+ end
+ if o:IsA("ScreenGui") then prop("Enabled",true) end
+ if o:IsA("GuiButton") then
+  table.insert(connections,o.Activated:Connect(function() ugcLog(o,"Activated") end))
+  if relevant(o) then prop("Visible",true) end
+ elseif o:IsA("GuiObject") and relevant(o) then prop("Visible",false) end
+ if o:IsA("TextLabel") or o:IsA("TextButton") then
+  if relevant(o) then prop("Text",shown(o)) end
+  if o.Text:find("全新",1,true) or o.Text:lower():find("new",1,true) then
+   ugcLog(o,"標記 Text="..o.Text.." shown="..tostring(shown(o)))
+   if not relevant(o) then prop("Visible",false);prop("Text",false) end
+  end
+ end
+end
+for _,o in ipairs(pg:GetDescendants()) do watchUGC(o) end
+table.insert(connections,pg.DescendantAdded:Connect(function(o)
+ watchUGC(o)
+ if relevant(o) or o:IsA("ScreenGui") then ugcLog(o,"新增 "..o.ClassName) end
+end))
+table.insert(connections,pg.DescendantRemoving:Connect(function(o)
+ if not o:IsDescendantOf(gui) and (relevant(o) or o:IsA("ScreenGui")) then ugcLog(o,"移除") end
+end))
+table.insert(connections,modeButton.Activated:Connect(function()
+ if not running then return end
+ mode=mode=="UGC" and "Dungeon" or "UGC"
+ lines={mode=="UGC" and "UGC 介面觀察報告" or "副本三層觀察報告"}
+ started=os.clock()
+ modeButton.Text=mode=="UGC" and "切換至副本模式" or "切換至UGC模式"
+ status.Text="感應中｜"..mode
+ for _,o in ipairs(pg:GetChildren()) do
+  if o:IsA("ScreenGui") and o~=gui then
+   if mode=="UGC" then ugcLog(o,"Enabled="..tostring(o.Enabled));snapshot(o)
+   elseif o.Name=="DungeonMain" or o.Name=="DungeonFinishUI" then
+    timed(o:GetFullName().." Enabled="..tostring(o.Enabled))
+   end
+  end
+ end
+end))
 local function stop()
  running=false
  for _,c in ipairs(connections) do c:Disconnect() end
