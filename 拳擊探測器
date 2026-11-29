@@ -188,13 +188,17 @@ table.insert(connections,pg.DescendantRemoving:Connect(function(o)
 end))
 -- Luck mode: read-only observation of replicated values and attributes.
 local luckPrevious={}
+local luckIds=setmetatable({}, {__mode="k"})
+local nextLuckId=0
 local function luckName(n)
- n=n:lower():gsub("[%s_%-]","")
- return n:find("petluck",1,true) or n:find("luckmultiplier",1,true) or n:find("superluck",1,true) or n:find("hatchluck",1,true) or n=="luck"
+ n=n:lower()
+ return n:find("luck",1,true) or n:find("fortune",1,true) or n:find("rarity",1,true) or n:find("chance",1,true) or n:find("probability",1,true)
 end
 local function sampleLuck()
  local current={}
- local function record(key,value)
+ local function record(o,field,value)
+  if not luckIds[o] then nextLuckId+=1;luckIds[o]=nextLuckId end
+  local key=o:GetFullName().." #"..luckIds[o].." "..field
   current[key]=tostring(value)
   if luckPrevious[key]~=current[key] then
    timed(key.." = "..current[key]..(luckPrevious[key] and " (previous="..luckPrevious[key]..")" or ""))
@@ -202,15 +206,20 @@ local function sampleLuck()
  end
  local function inspect(o)
   if o==gui or o:IsDescendantOf(gui) then return end
-  local path=o:GetFullName()
-  if luckName(o.Name) then
-   local value=o.ClassName
-   if o:IsA("ValueBase") then value=value.." | "..tostring(o.Value)
-   elseif o:IsA("TextLabel") or o:IsA("TextButton") then value=value.." | "..o.Text end
-   record(path,value)
+  local path=o:GetFullName():lower()
+  local isText=o:IsA("TextLabel") or o:IsA("TextButton")
+  local luck=luckName(o.Name) or (o:IsDescendantOf(pg) and luckName(path))
+  if luck and not o:IsA("Model") then
+   if o:IsA("ValueBase") then record(o,o.ClassName,o.Value)
+   elseif o:IsA("GuiObject") then
+    record(o,"shown",shown(o))
+    if isText then record(o,"Text",o.Text) end
+   else record(o,"Class",o.ClassName) end
+  elseif isText and shown(o) and (path:find("egg",1,true) or path:find("hatch",1,true)) then
+   if o.Text:find("%%") or luckName(o.Text) then record(o,"Text",o.Text) end
   end
   for k,v in pairs(o:GetAttributes()) do
-   if luckName(k) then record(path.." [Attribute:"..k.."]",typeof(v).." | "..tostring(v)) end
+   if luckName(k) then record(o,"Attribute:"..k,typeof(v).." | "..tostring(v)) end
   end
  end
  for _,root in ipairs({player,game:GetService("ReplicatedStorage"),workspace}) do
