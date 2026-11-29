@@ -186,17 +186,61 @@ end))
 table.insert(connections,pg.DescendantRemoving:Connect(function(o)
  if not o:IsDescendantOf(gui) and (relevant(o) or o:IsA("ScreenGui")) then ugcLog(o,"移除") end
 end))
+-- Luck mode: read-only observation of replicated values and attributes.
+local luckPrevious={}
+local function luckName(n)
+ n=n:lower():gsub("[%s_%-]","")
+ return n:find("petluck",1,true) or n:find("luckmultiplier",1,true) or n:find("superluck",1,true) or n:find("hatchluck",1,true) or n=="luck"
+end
+local function sampleLuck()
+ local current={}
+ local function record(key,value)
+  current[key]=tostring(value)
+  if luckPrevious[key]~=current[key] then
+   timed(key.." = "..current[key]..(luckPrevious[key] and " (previous="..luckPrevious[key]..")" or ""))
+  end
+ end
+ local function inspect(o)
+  if o==gui or o:IsDescendantOf(gui) then return end
+  local path=o:GetFullName()
+  if luckName(o.Name) then
+   local value=o.ClassName
+   if o:IsA("ValueBase") then value=value.." | "..tostring(o.Value)
+   elseif o:IsA("TextLabel") or o:IsA("TextButton") then value=value.." | "..o.Text end
+   record(path,value)
+  end
+  for k,v in pairs(o:GetAttributes()) do
+   if luckName(k) then record(path.." [Attribute:"..k.."]",typeof(v).." | "..tostring(v)) end
+  end
+ end
+ for _,root in ipairs({player,game:GetService("ReplicatedStorage"),workspace}) do
+  inspect(root)
+  for _,o in ipairs(root:GetDescendants()) do inspect(o) end
+ end
+ for k in pairs(luckPrevious) do if not current[k] then timed("removed "..k) end end
+ luckPrevious=current
+end
+task.spawn(function()
+ while running do
+  if mode=="Luck" then
+   local ok,err=pcall(sampleLuck)
+   if not ok then timed("取樣錯誤 "..tostring(err)) end
+  end
+  task.wait(3)
+ end
+end)
 table.insert(connections,modeButton.Activated:Connect(function()
  if not running then return end
- mode=mode=="UGC" and "Dungeon" or "UGC"
- lines={mode=="UGC" and "UGC 介面觀察報告" or "副本三層觀察報告"}
+ mode=mode=="UGC" and "Dungeon" or mode=="Dungeon" and "Luck" or "UGC"
+ luckPrevious={}
+ lines={mode=="UGC" and "UGC 介面觀察報告" or mode=="Dungeon" and "副本三層觀察報告" or "PetLuck 唯讀觀察報告"}
  started=os.clock()
- modeButton.Text=mode=="UGC" and "切換至副本模式" or "切換至UGC模式"
+ modeButton.Text=mode=="UGC" and "切換至副本模式" or mode=="Dungeon" and "切換至運氣模式" or "切換至UGC模式"
  status.Text="感應中｜"..mode
  for _,o in ipairs(pg:GetChildren()) do
   if o:IsA("ScreenGui") and o~=gui then
    if mode=="UGC" then ugcLog(o,"Enabled="..tostring(o.Enabled));snapshot(o)
-   elseif o.Name=="DungeonMain" or o.Name=="DungeonFinishUI" then
+   elseif mode=="Dungeon" and (o.Name=="DungeonMain" or o.Name=="DungeonFinishUI") then
     timed(o:GetFullName().." Enabled="..tostring(o.Enabled))
    end
   end
