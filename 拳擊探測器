@@ -191,8 +191,8 @@ local luckPrevious={}
 local luckIds=setmetatable({}, {__mode="k"})
 local nextLuckId=0
 local function luckName(n)
- n=n:lower()
- return n:find("luck",1,true) or n:find("fortune",1,true) or n:find("rarity",1,true) or n:find("chance",1,true) or n:find("probability",1,true)
+ n=n:lower():gsub("[%s_%-]","")
+ return n=="luck" or n=="petluck" or n=="petluckboost" or n=="luckboost" or n=="luckmultiplier" or n=="hatchluck" or n=="superluck"
 end
 local function sampleLuck()
  local current={}
@@ -201,32 +201,32 @@ local function sampleLuck()
   local key=o:GetFullName().." #"..luckIds[o].." "..field
   current[key]=tostring(value)
   if luckPrevious[key]~=current[key] then
-   timed(key.." = "..current[key]..(luckPrevious[key] and " (previous="..luckPrevious[key]..")" or ""))
+   timed((luckPrevious[key] and "[變化] " or "[初始/新增] ")..key.." = "..current[key]..(luckPrevious[key] and " (previous="..luckPrevious[key]..")" or ""))
   end
  end
  local function inspect(o)
   if o==gui or o:IsDescendantOf(gui) then return end
   local path=o:GetFullName():lower()
-  local isText=o:IsA("TextLabel") or o:IsA("TextButton")
-  local luck=luckName(o.Name) or (o:IsDescendantOf(pg) and luckName(path))
-  if luck and not o:IsA("Model") then
+  if path:find("robloxshop",1,true) or path:find("robuxsigns",1,true) then return end
+  if luckName(o.Name) then
    if o:IsA("ValueBase") then record(o,o.ClassName,o.Value)
-   elseif o:IsA("GuiObject") then
+   elseif o:IsA("GuiObject") and o:IsDescendantOf(pg) then
     record(o,"shown",shown(o))
-    if isText then record(o,"Text",o.Text) end
-   else record(o,"Class",o.ClassName) end
-  elseif isText and shown(o) and (path:find("egg",1,true) or path:find("hatch",1,true)) then
-   if o.Text:find("%%") or luckName(o.Text) then record(o,"Text",o.Text) end
+    if o:IsA("TextLabel") or o:IsA("TextButton") then record(o,"Text",o.Text) end
+   end
+  end
+  if o:IsA("TextLabel") and o:IsDescendantOf(pg) and shown(o) and path:find("petluckboost",1,true) then
+   record(o,"Text",o.Text)
   end
   for k,v in pairs(o:GetAttributes()) do
    if luckName(k) then record(o,"Attribute:"..k,typeof(v).." | "..tostring(v)) end
   end
  end
- for _,root in ipairs({player,game:GetService("ReplicatedStorage"),workspace}) do
+ for _,root in ipairs({player,game:GetService("ReplicatedStorage")}) do
   inspect(root)
   for _,o in ipairs(root:GetDescendants()) do inspect(o) end
  end
- for k in pairs(luckPrevious) do if not current[k] then timed("removed "..k) end end
+ for k in pairs(luckPrevious) do if not current[k] then timed("[移除] "..k) end end
  luckPrevious=current
 end
 task.spawn(function()
