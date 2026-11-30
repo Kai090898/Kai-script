@@ -242,28 +242,31 @@ end)
 local hatchPrevious={}
 local function sampleHatch()
  local current={}
- local popup=pg:FindFirstChild("PetsPopup")
- if popup then
-  for _,o in ipairs(popup:GetDescendants()) do
+ for _,o in ipairs(pg:GetDescendants()) do
+  if not o:IsDescendantOf(gui) and shown(o) then
    local path=o:GetFullName()
-   if not path:lower():find("autoopenegg",1,true) and shown(o) then
-    local t
-    if o:IsA("TextLabel") or o:IsA("TextButton") then
-     if o.Text~="" and o.Text~="TAP" and o.Text~="Auto" then t="Text="..o.Text end
-    elseif o:IsA("ImageLabel") or o:IsA("ImageButton") then
-     if o.Image~="" then t="Image="..o.Image end
-    elseif o:IsA("ViewportFrame") then
-     t="ViewportFrame"
-    elseif o:IsA("Model") then t="Model" end
-    if t then current[path.." | "..t]=true end
+   local n=path:lower()
+   local t
+   if o:IsA("ScreenGui") then
+    t="Enabled=true"
+   elseif o:IsA("TextLabel") or o:IsA("TextButton") then
+    local v=o.Text
+    local lower=v:lower()
+    if n:find("guaranteednumber",1,true) then t=v
+    elseif not n:find("petspopup",1,true) and not n:find("robloxshop",1,true) and v~="" and #v<=100 then
+     if n:find("pet",1,true) or n:find("hatch",1,true) or n:find("egg",1,true) or n:find("reveal",1,true) or n:find("result",1,true) or lower:find("legendary",1,true) or lower:find("mythic",1,true) or lower:find("rare",1,true) or lower:find("common",1,true) or lower:find("epic",1,true) or lower:find("secret",1,true) then
+      if v~="TAP" and v~="Auto" then t=v end
+     end
+    end
    end
+   if t then current[path.." | "..t]=true end
   end
  end
- local count=0
- for k in pairs(current) do
-  if not hatchPrevious[k] and count<60 then timed("[孵蛋介面] "..k);count+=1 end
- end
- if count==60 then timed("本次取樣已達60筆上限") end
+ local rows={}
+ for k in pairs(current) do if not hatchPrevious[k] then table.insert(rows,k) end end
+ table.sort(rows)
+ for i=1,math.min(#rows,60) do timed("[孵蛋介面] "..rows[i]) end
+ if #rows>60 then timed("本次取樣省略 "..(#rows-60).." 筆") end
  hatchPrevious=current
 end
 task.spawn(function()
