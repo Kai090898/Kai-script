@@ -242,31 +242,30 @@ end)
 local hatchPrevious={}
 local function sampleHatch()
  local current={}
- for _,o in ipairs(pg:GetDescendants()) do
-  if not o:IsDescendantOf(gui) and shown(o) then
-   local path=o:GetFullName()
-   local n=path:lower()
-   local t
-   if o:IsA("ScreenGui") then
-    t="Enabled=true"
-   elseif o:IsA("TextLabel") or o:IsA("TextButton") then
-    local v=o.Text
-    local lower=v:lower()
-    if n:find("guaranteednumber",1,true) then t=v
-    elseif not n:find("petspopup",1,true) and not n:find("robloxshop",1,true) and v~="" and #v<=100 then
-     if n:find("pet",1,true) or n:find("hatch",1,true) or n:find("egg",1,true) or n:find("reveal",1,true) or n:find("result",1,true) or lower:find("legendary",1,true) or lower:find("mythic",1,true) or lower:find("rare",1,true) or lower:find("common",1,true) or lower:find("epic",1,true) or lower:find("secret",1,true) then
-      if v~="TAP" and v~="Auto" then t=v end
-     end
-    end
+ local root=pg:FindFirstChild("PetOpenUI")
+ if root and root.Enabled then
+  for _,o in ipairs(root:GetDescendants()) do
+   local parts={o.ClassName}
+   if o:IsA("GuiObject") then table.insert(parts,"shown="..tostring(shown(o))) end
+   if o:IsA("TextLabel") or o:IsA("TextButton") then table.insert(parts,"Text="..o.Text)
+   elseif o:IsA("ImageLabel") or o:IsA("ImageButton") then table.insert(parts,"Image="..o.Image)
+   elseif o:IsA("ValueBase") then table.insert(parts,"Value="..tostring(o.Value)) end
+   local attrs={}
+   for k,v in pairs(o:GetAttributes()) do table.insert(attrs,k.."="..tostring(v)) end
+   table.sort(attrs)
+   for _,v in ipairs(attrs) do table.insert(parts,v) end
+   if o:IsA("GuiObject") or o:IsA("Model") or o:IsA("ValueBase") or #attrs>0 then
+    local key=o:GetFullName().." | "..table.concat(parts," | ")
+    current[key]=(current[key] or 0)+1
    end
-   if t then current[path.." | "..t]=true end
   end
  end
  local rows={}
- for k in pairs(current) do if not hatchPrevious[k] then table.insert(rows,k) end end
+ for k,v in pairs(current) do if hatchPrevious[k]~=v then table.insert(rows,"+ "..k.." | count="..v) end end
+ for k,v in pairs(hatchPrevious) do if not current[k] then table.insert(rows,"- "..k.." | count="..v) end end
  table.sort(rows)
- for i=1,math.min(#rows,60) do timed("[孵蛋介面] "..rows[i]) end
- if #rows>60 then timed("本次取樣省略 "..(#rows-60).." 筆") end
+ for i=1,math.min(#rows,100) do timed("[孵蛋介面] "..rows[i]) end
+ if #rows>100 then timed("本次取樣省略 "..(#rows-100).." 筆") end
  hatchPrevious=current
 end
 task.spawn(function()
@@ -275,7 +274,7 @@ task.spawn(function()
    local ok,err=pcall(sampleHatch)
    if not ok then timed("取樣錯誤 "..tostring(err)) end
   end
-  task.wait(0.25)
+  task.wait(0.1)
  end
 end)
 table.insert(connections,modeButton.Activated:Connect(function()
