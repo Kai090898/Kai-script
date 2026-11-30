@@ -242,13 +242,20 @@ end)
 local hatchPrevious={}
 local function sampleHatch()
  local current={}
- for _,o in ipairs(pg:GetDescendants()) do
-  if not o:IsDescendantOf(gui) and (o:IsA("TextLabel") or o:IsA("TextButton")) and shown(o) then
+ local popup=pg:FindFirstChild("PetsPopup")
+ if popup then
+  for _,o in ipairs(popup:GetDescendants()) do
    local path=o:GetFullName()
-   local n=path:lower()
-   if n:find("hatch",1,true) or n:find("egg",1,true) or n:find("petresult",1,true) or n:find("petreveal",1,true) then
-    local t=o.Text
-    if t~="" then current[path.." | "..t]=true end
+   if not path:lower():find("autoopenegg",1,true) and shown(o) then
+    local t
+    if o:IsA("TextLabel") or o:IsA("TextButton") then
+     if o.Text~="" and o.Text~="TAP" and o.Text~="Auto" then t="Text="..o.Text end
+    elseif o:IsA("ImageLabel") or o:IsA("ImageButton") then
+     if o.Image~="" then t="Image="..o.Image end
+    elseif o:IsA("ViewportFrame") then
+     t="ViewportFrame"
+    elseif o:IsA("Model") then t="Model" end
+    if t then current[path.." | "..t]=true end
    end
   end
  end
