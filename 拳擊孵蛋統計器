@@ -1,0 +1,92 @@
+local Players=game:GetService("Players")
+local pg=Players.LocalPlayer:WaitForChild("PlayerGui")
+local old=pg:FindFirstChild("KaiHatchStats")
+if old then old:Destroy() end
+local gui=Instance.new("ScreenGui")
+gui.Name="KaiHatchStats";gui.ResetOnSpawn=false;gui.Parent=pg
+local frame=Instance.new("Frame",gui)
+frame.Size=UDim2.fromOffset(320,350);frame.Position=UDim2.new(0.5,-160,0.5,-175);frame.BackgroundColor3=Color3.fromRGB(25,29,40);frame.Active=true;frame.Draggable=true
+local function label(y,h,txt)
+ local x=Instance.new("TextLabel",frame);x.Position=UDim2.fromOffset(8,y);x.Size=UDim2.new(1,-16,0,h);x.BackgroundTransparency=1;x.TextColor3=Color3.new(1,1,1);x.TextSize=15;x.TextWrapped=true;x.Text=txt;return x
+end
+label(4,28,"拳擊孵蛋統計器｜測試版")
+local status=label(32,44,"等待開始")
+local output=Instance.new("TextBox",frame);output.Position=UDim2.fromOffset(8,80);output.Size=UDim2.new(1,-16,0,172);output.MultiLine=true;output.ClearTextOnFocus=false;output.TextEditable=false;output.TextSize=13;output.TextWrapped=true;output.TextYAlignment=Enum.TextYAlignment.Top;output.TextColor3=Color3.new(1,1,1);output.BackgroundColor3=Color3.fromRGB(39,45,60)
+local running=false
+local groups={}
+local skipped=0
+local function reset()
+ groups={};for _,k in ipairs({"無藥水","有藥水","未知"}) do groups[k]={rounds=0,total=0,pets={}} end
+ skipped=0
+end
+reset()
+local function shown(o)
+ while o and o~=pg do
+  if o:IsA("GuiObject") and not o.Visible then return false end
+  if o:IsA("ScreenGui") and not o.Enabled then return false end
+  o=o.Parent
+ end
+ return true
+end
+local function potion()
+ local main=pg:FindFirstChild("MainUi");local right=main and main:FindFirstChild("Right");local boost=right and right:FindFirstChild("PetLuckBoost")
+ if not boost then return "未知" end
+ -- MainUi can be disabled during animation: inspect before hatch, not during.
+ if not shown(main) then return "未知" end
+ local timer=boost:FindFirstChild("Timer",true)
+ if shown(boost) and timer and timer:IsA("TextLabel") and timer.Text:match("%d") then return "有藥水" end
+ if not shown(boost) then return "無藥水" end
+ return "未知"
+end
+local function report()
+ local lines={"孵蛋統計報告｜略過輪次 "..skipped}
+ for _,k in ipairs({"無藥水","有藥水","未知"}) do
+  local g=groups[k];table.insert(lines,k.."： "..g.rounds.."輪 / "..g.total.."隻")
+  local names={};for n in pairs(g.pets) do table.insert(names,n) end;table.sort(names)
+  for _,n in ipairs(names) do table.insert(lines,string.format("%s %d (%.2f%%)",n,g.pets[n],100*g.pets[n]/g.total)) end
+ end
+ return table.concat(lines,"\n")
+end
+local function button(x,y,w,txt,fn)
+ local b=Instance.new("TextButton",frame);b.Position=UDim2.fromOffset(x,y);b.Size=UDim2.fromOffset(w,36);b.Text=txt;b.TextSize=15;b.BackgroundColor3=Color3.fromRGB(55,75,110);b.TextColor3=Color3.new(1,1,1);b.Activated:Connect(fn);return b
+end
+local seen=setmetatable({},{__mode="k"})
+local armed=false
+local lastPotion="未知"
+local lastTime=0
+local pending=nil
+local function clearPending() pending=nil;armed=false;seen=setmetatable({},{__mode="k"}) end
+local start
+start=button(8,260,148,"開始統計",function() running=not running;clearPending();start.Text=running and "停止統計" or "開始統計";status.Text=running and "等待下一輪完整孵蛋" or "已停止" end)
+button(164,260,148,"清空紀錄",function() reset();clearPending();output.Text=report() end)
+button(8,304,148,"複製報告",function() local s=report();output.Text=s;if setclipboard then setclipboard(s) else output:CaptureFocus() end end)
+button(164,304,148,"關閉",function() gui:Destroy() end)
+output.Text=report()
+task.spawn(function()
+ while gui.Parent do
+  local camera=workspace.CurrentCamera
+  local map=camera and camera:FindFirstChild("EggOpenMap")
+  local folder=map and map:FindFirstChild("PetOpeningModels")
+  if not map then local p=potion();if p~="未知" then lastPotion=p;lastTime=os.clock() end end
+  if running then
+   local models={}
+   if folder then for _,o in ipairs(folder:GetChildren()) do if o:IsA("Model") then table.insert(models,o) end end end
+   if #models==0 then
+    if pending then skipped+=1;pending=nil;output.Text=report() end
+    armed=true
+   elseif armed then
+    local fresh=true;for _,o in ipairs(models) do if seen[o] then fresh=false end end
+    if fresh then
+     if not pending then pending={group=os.clock()-lastTime<=8 and lastPotion or "未知",since=os.clock()} end
+     if #models==8 then
+      local g=groups[pending.group]
+      for _,o in ipairs(models) do seen[o]=true;g.pets[o.Name]=(g.pets[o.Name] or 0)+1 end
+      g.total+=8;g.rounds+=1;pending=nil;armed=false;output.Text=report()
+     elseif #models>8 or os.clock()-pending.since>2 then skipped+=1;pending=nil;armed=false;output.Text=report() end
+    end
+   end
+   status.Text="統計中｜藥水判定："..lastPotion.."（最近可見）"
+  end
+  task.wait(0.1)
+ end
+end)
