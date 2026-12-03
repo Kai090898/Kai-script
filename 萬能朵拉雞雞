@@ -1028,6 +1028,182 @@ NearTab:CreateButton({
     end,
 })
 
+-- ====================================================================
+--  錄製 R1：獨立的本機操作診斷，不重播、不觸發遊戲操作
+-- ====================================================================
+do
+    local tab = Window:CreateTab("錄製")
+    local recording, runId, started, dropped, bytes = false,0,0,0,0
+    local rows, links, watched = {},{},{}
+    local MAX_ROWS, MAX_BYTES, MAX_WATCH = 20000,4*1024*1024,2500
+    local watchCount = 0
+    local function clean(v)
+        return tostring(v):gsub("[\r\n]"," "):sub(1,600)
+    end
+    local function allowed(o)
+        local p=pathOf(o)
+        local l=p:lower()
+        return not isOwn(p) and not l:find("chat",1,true) and not l:find("coregui",1,true)
+    end
+    local function add(tag,msg)
+        if not recording then return end
+        local line=string.format("[%.3f] %s | %s",tick()-started,tag,clean(msg))
+        if #rows>=MAX_ROWS or bytes+#line+1>MAX_BYTES then dropped=dropped+1; return end
+        rows[#rows+1]=line
+        bytes=bytes+#line+1
+    end
+    local function connect(sig,fn)
+        local c=sig:Connect(function(...)
+            if recording then
+                local ok,e=pcall(fn,...)
+                if not ok then add("錄製錯誤",e) end
+            end
+        end)
+        links[#links+1]=c
+    end
+    local function geo(o)
+        if not o:IsA("GuiObject") then return "" end
+        local p,z=o.AbsolutePosition,o.AbsoluteSize
+        return string.format(" XY=%.1f,%.1f Size=%.1f,%.1f Visible=%s Active=%s",p.X,p.Y,z.X,z.Y,tostring(o.Visible),tostring(o.Active))
+    end
+    local function describe(o)
+        local t=pathOf(o).." ["..o.ClassName.."]"
+        if o:IsA("GuiObject") then
+            t=t..geo(o)
+            if o:IsA("TextLabel") or o:IsA("TextButton") then t=t.." Text="..clean(o.Text) end
+        elseif o:IsA("BillboardGui") then
+            t=t.." Enabled="..tostring(o.Enabled).." Adornee="..(o.Adornee and pathOf(o.Adornee) or "--")
+        elseif o:IsA("ScreenGui") then t=t.." Enabled="..tostring(o.Enabled)
+        elseif o:IsA("ProximityPrompt") then
+            t=t.." Action="..o.ActionText.." Object="..o.ObjectText.." Enabled="..tostring(o.Enabled).." Range="..tostring(o.MaxActivationDistance)
+        end
+        return t
+    end
+    local function watch(o)
+        if watched[o] or not allowed(o) then return end
+        local props={}
+        if o:IsA("ScreenGui") or o:IsA("BillboardGui") or o:IsA("SurfaceGui") then props={"Enabled"}
+        elseif o:IsA("GuiObject") then
+            props={"Visible"}
+            if o:IsA("TextLabel") or o:IsA("TextButton") then props[#props+1]="Text" end
+            if o:IsA("GuiButton") then props[#props+1]="Active" end
+        elseif o:IsA("ProximityPrompt") then props={"Enabled","ActionText","ObjectText"}
+        end
+        if #props==0 then return end
+        if watchCount>=MAX_WATCH then dropped=dropped+1; return end
+        watched[o]=true; watchCount=watchCount+1
+        for _,prop in ipairs(props) do
+            connect(o:GetPropertyChangedSignal(prop),function()
+                add("變化 "..prop,describe(o))
+            end)
+        end
+        if o:IsA("GuiButton") then
+            connect(o.Activated,function() add("按鈕 Activated",describe(o)) end)
+        end
+    end
+    local function bindGui(pg)
+        if not pg then return end
+        for _,o in ipairs(pg:GetDescendants()) do
+            if allowed(o) then
+                if o:IsA("GuiButton") or o:IsA("ScreenGui") or o:IsA("BillboardGui") then add("初始介面",describe(o)) end
+                watch(o)
+            end
+        end
+        connect(pg.DescendantAdded,function(o)
+            if allowed(o) then add("介面新增",describe(o)); watch(o) end
+        end)
+        connect(pg.DescendantRemoving,function(o)
+            if allowed(o) then add("介面移除",describe(o)) end
+        end)
+    end
+    local function nearby(o)
+        local root=getRoot()
+        if not root then return false end
+        local p=o
+        while p and p~=workspace do
+            if p:IsA("BasePart") then return (root.Position-p.Position).Magnitude<=100 end
+            p=p.Parent
+        end
+        return false
+    end
+    local function inputAt(input,kind)
+        local ut=input.UserInputType
+        if ut~=Enum.UserInputType.Touch and ut~=Enum.UserInputType.MouseButton1 then return end
+        local p=input.Position
+        local pg=getPg()
+        local inset=GuiService:GetGuiInset()
+        if not pg then return end
+        local ok,list=pcall(function() return pg:GetGuiObjectsAtPosition(p.X,p.Y) end)
+        if ok then
+            for _,o in ipairs(list) do if isOwn(pathOf(o)) then return end end
+        end
+        add(kind,string.format("%s XY=%.1f,%.1f inset=%.1f,%.1f",ut.Name,p.X,p.Y,inset.X,inset.Y))
+        if kind=="按下" and ok then
+            local n=0
+            for _,o in ipairs(list) do
+                if allowed(o) then add("命中介面",describe(o)); n=n+1; if n>=12 then break end end
+            end
+        end
+    end
+    local status=tab:CreateButton({Name="錄製 R1｜待命",Callback=function() end})
+    local function stop()
+        if not recording then return end
+        add("結束","錄製停止")
+        recording=false
+        runId=runId+1
+        for _,c in ipairs(links) do pcall(function() c:Disconnect() end) end
+        links={}; watched={}
+        pcall(function() status:SetName("已停止｜"..#rows.." 筆｜略過 "..dropped) end)
+    end
+    local function start()
+        if recording then notify("錄製","已在錄製中",3); return end
+        rows,links,watched={},{},{}
+        bytes,dropped,watchCount=0,0,0
+        started=tick(); recording=true; runId=runId+1
+        local id=runId
+        add("開始","錄製 R1｜本機診斷｜不錄聊天、文字輸入及遠端封包")
+        bindGui(getPg())
+        connect(LocalPlayer.ChildAdded,function(o) if o:IsA("PlayerGui") then bindGui(o) end end)
+        connect(UIS.InputBegan,function(input) inputAt(input,"按下") end)
+        connect(UIS.InputEnded,function(input) inputAt(input,"放開") end)
+        local pps=game:GetService("ProximityPromptService")
+        connect(pps.PromptShown,function(p,kind) add("提示出現",describe(p).." Input="..tostring(kind)); watch(p) end)
+        connect(pps.PromptHidden,function(p) add("提示消失",describe(p)) end)
+        connect(pps.PromptTriggered,function(p,pl) if pl==LocalPlayer then add("本人提示觸發",describe(p)) end end)
+        connect(workspace.DescendantAdded,function(o) if nearby(o) and allowed(o) then add("附近新增",describe(o)); if o:IsA("ProximityPrompt") then watch(o) end end end)
+        connect(workspace.DescendantRemoving,function(o) if nearby(o) and allowed(o) then add("附近移除",describe(o)) end end)
+        connect(LocalPlayer.CharacterAdded,function() add("角色","重生") end)
+        task.spawn(function()
+            local last
+            while alive and recording and runId==id do
+                local root=getRoot()
+                if root then
+                    local p=root.Position
+                    if not last or (p-last).Magnitude>=0.5 then
+                        add("角色座標",string.format("%.2f, %.2f, %.2f",p.X,p.Y,p.Z)); last=p
+                    end
+                end
+                pcall(function() status:SetName(string.format("錄製中 %.1fs｜%d 筆｜略過 %d",tick()-started,#rows,dropped)) end)
+                if #rows>=MAX_ROWS or bytes>=MAX_BYTES-700 then stop(); notify("錄製","已達容量上限，錄製已停止",5); break end
+                task.wait(0.25)
+            end
+        end)
+        notify("錄製","開始了，可以操作遊戲",3)
+    end
+    tab:CreateSection("獨立錄製 R1（不受總覽篩選或靜音影響）")
+    tab:CreateButton({Name="開始新錄製（清除上次）",Callback=start})
+    tab:CreateButton({Name="停止錄製",Callback=function() stop(); notify("錄製","已停止，共 "..#rows.." 筆",3) end})
+    tab:CreateButton({Name="複製錄製紀錄 / 儲存 TXT",Callback=function()
+        local header=string.format("錄製 R1 | %d 筆 | 略過 %d | %d bytes\n",#rows,dropped,bytes)
+        local out=header..table.concat(rows,"\n")
+        local copied=copy(out)
+        local saved=false
+        if writefile then saved=pcall(writefile,"KaiSensorRecording.txt",out) end
+        notify("錄製",(copied and "已複製" or "複製未確認").." / "..(saved and "已儲存 KaiSensorRecording.txt" or "未儲存"),5)
+    end})
+    UI:OnClose(stop)
+end
+
 -- ===== 關閉視窗時：停掉所有感應 =====
 UI:OnClose(function()
     alive = false
