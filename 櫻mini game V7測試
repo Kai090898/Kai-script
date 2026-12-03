@@ -4331,7 +4331,19 @@ end
 do
     local tab = Window:CreateTab("每小時抽獎")
     local active, reminders = true, true
-    local lastRaw, lastChange, deadline, alerted = nil, nil, nil, false
+    local lastRaw, lastChange = nil,nil
+    -- An approximate hourly schedule, independent of whether the event UI has ever opened.
+    -- Server clock (if available) is only a clock reference, not confirmation of an event.
+    local phase, calibrated, notifiedTarget = 0,false,nil
+    local lastConfirmed, lastConfirmedAt = nil,nil
+    local function clockNow()
+        local ok,t=pcall(function() return workspace:GetServerTimeNow() end)
+        return ok and type(t)=="number" and t or os.time()
+    end
+    local function nextTarget(t)
+        return (math.floor((t-phase)/3600)+1)*3600+phase
+    end
+    local target=nextTarget(clockNow())
     local lastKey, lastState, log = nil, nil, {}
     local summary = "尚未讀取"
     local function visible(obj)
@@ -4428,6 +4440,7 @@ do
     end
     local a,b,c,d,e=label("介面 --"),label("原始倒數 --"),label("估計倒數 --"),label("報名 --"),label("抽獎桌 --")
     local f=label("桌面資料 --")
+    local g=label("上次讀取 --")
     local lastSnapshot, lastWorldClock = nil,nil
     tab:CreateButton({Name="複製探測紀錄",Callback=function()
         local t=table.concat(log,"\n")
@@ -4440,33 +4453,58 @@ do
             local ok,mode,raw,count,state,desk,snapshot,worldClock=pcall(scan)
             if ok then
                 local now=tick()
+                local clock=clockNow()
                 if snapshot~=lastSnapshot then record("桌面資料: "..snapshot); lastSnapshot=snapshot end
                 if worldClock~=nil and worldClock~=lastWorldClock then
                     record("桌面文字倒數: "..fmt(worldClock))
                 end
                 lastWorldClock=worldClock
                 local changed=raw~=nil and raw~=lastRaw
-                if changed then
-                    lastChange=now
-                    if mode=="介面開啟" or lastRaw~=nil then
-                        deadline=now+raw
-                        if raw>5 then alerted=false end
+                if changed then lastChange=now end
+                if mode=="介面開啟" and raw~=nil then
+                    if changed then
+                        local measured=clock+raw
+                        if not calibrated then
+                            phase=measured%3600
+                            target=measured
+                            calibrated=true
+                            record("已用可見倒數校準預估整點")
+                        elseif math.abs(measured-target)>10 and raw>5 then
+                            phase=measured%3600
+                            target=measured
+                        end
+                    end
+                    if state=="已報名" or state=="名額已滿" or state=="可手動報名" then
+                        lastConfirmed=state.." / "..count
+                        lastConfirmedAt=clock
                     end
                 end
-                if raw~=nil then lastRaw=raw end
+                lastRaw=raw
                 local freshness=raw==nil and "無資料" or changed and "文字變動" or lastChange and now-lastChange>3 and "文字未更新" or "觀察中"
-                local estimate=deadline and math.max(0,deadline-now) or nil
+                if clock>=target then
+                    if reminders and notifiedTarget~=target then
+                        notifiedTarget=target
+                        notify("每小時抽獎","預估整點已到，請手動確認新一輪",5)
+                    end
+                    target=nextTarget(clock)
+                end
+                local estimate=math.max(0,target-clock)
+                if mode~="介面開啟" or raw==nil then
+                    state="未取得即時資料"
+                    count="--"
+                end
                 local key=mode.." | "..freshness.." | "..state.." | "..count.." | "..desk
                 if key~=lastKey then record(key.." | 原始="..fmt(raw).." | 估計="..fmt(estimate)); lastKey=key end
-                summary=key.." | 桌面: "..snapshot
+                summary=key.." | 預估="..fmt(estimate).." | 桌面: "..snapshot
                 pcall(function()
                     a:SetName(mode); b:SetName("原始 "..fmt(raw).." / "..freshness)
-                    c:SetName("估計 "..fmt(estimate)); d:SetName("報名 "..state.." / "..count..(mode~="介面開啟" and "（未確認）" or ""))
+                    c:SetName((calibrated and "校準預估 " or "整點預估 ")..fmt(estimate))
+                    d:SetName("報名 "..state.." / "..count)
+                    g:SetName(lastConfirmed and "上次讀取 "..lastConfirmed or "上次讀取 --")
                     e:SetName(desk)
                     f:SetName(worldClock and "桌面文字倒數 "..fmt(worldClock) or "桌面 "..string.sub(snapshot,1,80))
                 end)
                 if reminders and mode=="介面開啟" and state=="可手動報名" and lastState~=state then notify("每小時抽獎","可手動報名",5) end
-                if reminders and estimate and estimate<=0 and not alerted then alerted=true; notify("每小時抽獎","估計倒數已到，請手動開啟介面確認",5) end
                 lastState=mode=="介面開啟" and state or nil
             end
             task.wait(1)
