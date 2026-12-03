@@ -4435,7 +4435,7 @@ do
         n=math.max(0,math.floor(n))
         return string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
     end
-    tab:CreateSection("V7-R4｜抽獎報名測試")
+    tab:CreateSection("V7-R5｜抽獎報名測試")
     tab:CreateToggle({Name="提醒",CurrentValue=true,Callback=function(v) reminders=v end})
     local function label(name)
         return tab:CreateButton({Name=name,Callback=function() notify("抽獎探測",summary,5) end})
@@ -4444,7 +4444,7 @@ do
     local f=label("桌面資料 --")
     local g=label("上次讀取 --")
     local lastSnapshot, lastWorldClock = nil,nil
-    record("V7-R4 啟動 | 初始整點預估="..fmt(target-clockNow()))
+    record("V7-R5 啟動 | 初始整點預估="..fmt(target-clockNow()))
     tab:CreateButton({Name="複製探測紀錄",Callback=function()
         local t=table.concat(log,"\n")
         if setclipboard then pcall(setclipboard,t) end
@@ -4467,10 +4467,14 @@ do
     local function clickVisible(btn)
         if not btn or not visible(btn) or not btn:IsA("GuiButton") or not btn.Active or btn.AbsoluteSize.X<1 or btn.AbsoluteSize.Y<1 then return false end
         local gui=btn:FindFirstAncestorWhichIsA("ScreenGui")
+        if not gui or btn:FindFirstAncestorWhichIsA("BillboardGui") then return false end
         local inset=Vector2.zero
-        if gui and not gui.IgnoreGuiInset then inset=GuiService:GetGuiInset() end
+        if not gui.IgnoreGuiInset then inset=GuiService:GetGuiInset() end
         local pos=btn.AbsolutePosition+btn.AbsoluteSize/2+inset
+        local cam=workspace.CurrentCamera
+        if not cam or pos.X<0 or pos.Y<inset.Y or pos.X>=cam.ViewportSize.X or pos.Y>=cam.ViewportSize.Y then return false end
         if UI:IsOverMenu(pos.X,pos.Y) then return false end
+        record("畫面按鈕: "..btn:GetFullName().." @ "..math.floor(pos.X)..","..math.floor(pos.Y))
         local ok=pcall(function()
             VIM:SendMouseButtonEvent(pos.X,pos.Y,0,true,game,0)
             task.wait(0.08)
@@ -4492,15 +4496,13 @@ do
             if o:IsA("TextLabel") and visible(o) and (string.find(o.Text,"每小時抽獎",1,true) or string.find(string.lower(o.Text),"hourly draw",1,true)) then heading=true end
         end
         if not heading then return nil end
-        for _,o in ipairs(frame:GetDescendants()) do
-            if o:IsA("TextButton") and visible(o) and o.Active then
-                local t=o.Text or ""
-                local low=string.lower(t)
-                if not string.find(t,"已報名",1,true) and not string.find(t,"報名成功",1,true) and not string.find(low,"registered",1,true)
-                    and (string.find(t,"報名",1,true) or string.match(low,"^%s*register%s*$") or string.find(low,"/ register",1,true)) then
-                    return o
-                end
-            end
+        local sf=frame:FindFirstChild("ScrollingFrame")
+        local o=sf and sf:FindFirstChild("TextButton")
+        if o and o:IsA("TextButton") and visible(o) and o.Active then
+            local t=o.Text or ""
+            local low=string.lower(t)
+            if not string.find(t,"已報名",1,true) and not string.find(t,"報名成功",1,true) and not string.find(low,"registered",1,true)
+                and (string.find(t,"報名",1,true) or string.find(low,"register",1,true)) then return o end
         end
     end
     local function walk(root,hum,dest,range,limit)
@@ -4550,10 +4552,34 @@ do
             setStatus("等待附近報名提示")
             if not eventFrame() then
                 local pg=LocalPlayer:FindFirstChild("PlayerGui")
-                local prompts=pg and pg:FindFirstChild("ProximityPrompts")
-                local promptGui=prompts and prompts:FindFirstChild("Prompt")
-                local btn=promptGui and promptGui:FindFirstChild("TextButton",true)
-                if not clickVisible(btn) then error("找不到可點擊的附近提示，或選單遮住提示") end
+                local untilPrompt=tick()+4
+                local matched=false
+                repeat
+                    local prompts=pg and pg:FindFirstChild("ProximityPrompts")
+                    if prompts then
+                        for _,g in ipairs(prompts:GetChildren()) do
+                            if g:IsA("BillboardGui") and g.Enabled then
+                                local f=g:FindFirstChild("Frame")
+                                local tf=f and f:FindFirstChild("TextFrame")
+                                local obj=tf and tf:FindFirstChild("ObjectText")
+                                local act=tf and tf:FindFirstChild("ActionText")
+                                if obj and act and obj:IsA("TextLabel") and act:IsA("TextLabel")
+                                    and (string.find(obj.Text,"每小時抽獎",1,true) or string.find(string.lower(obj.Text),"hourly draw",1,true))
+                                    and (string.find(act.Text,"報名",1,true) or string.find(string.lower(act.Text),"register",1,true)) then matched=true; break end
+                            end
+                        end
+                    end
+                    if not matched then task.wait(0.15) end
+                until matched or not checkAlive(root,hum) or tick()>=untilPrompt
+                if not matched or not checkAlive(root,hum) or not prompt.Enabled or (root.Position-top.Position).Magnitude>prompt.MaxActivationDistance then error("未確認附近抽獎提示") end
+                if prompt.HoldDuration>8 then error("提示按住時間超出測試限制") end
+                setStatus("開啟抽獎介面（接近提示）")
+                local inputOK,inputErr=pcall(function()
+                    prompt:InputHoldBegin()
+                    task.wait(math.max(0.15,prompt.HoldDuration+0.1))
+                end)
+                pcall(function() prompt:InputHoldEnd() end)
+                if not inputOK then error("開啟提示失敗："..tostring(inputErr)) end
                 local untilAt=tick()+5
                 while checkAlive(root,hum) and not eventFrame() and tick()<untilAt do task.wait(0.15) end
             end
@@ -4563,9 +4589,13 @@ do
             local clicked=false
             repeat
                 local mode,raw,count,state=scan()
-                if mode=="介面開啟" and state=="已報名" then
+                local frame=eventFrame()
+                local sf=frame and frame:FindFirstChild("ScrollingFrame")
+                local reg=sf and sf:FindFirstChild("TextButton")
+                local regText=reg and reg:IsA("TextButton") and visible(reg) and reg.Text or ""
+                if string.find(regText,"已報名",1,true) or string.find(regText,"報名成功",1,true) or string.find(string.lower(regText),"registered",1,true) then
                     registeredHour=math.floor(clockNow()/3600)
-                    setStatus("已確認報名成功")
+                    setStatus(clicked and "已確認報名成功" or "本輪已報名，不重複點擊")
                     return
                 end
                 if mode=="介面開啟" and state=="名額已滿" then error("名額已滿") end
@@ -4584,7 +4614,12 @@ do
         if not ok then setStatus("未完成："..tostring(err)) end
         -- Do not walk while a modal is still open. Tell the user to close it.
         if paused and active and not cancel and checkAlive(root,hum) and eventFrame() then
-            notify("抽獎測試","請關閉抽獎介面，讓角色恢復掛機",5)
+            local frame=eventFrame()
+            local close=frame and frame:FindFirstChild("TextButton")
+            if close and close:IsA("TextButton") and (close.Text=="✕" or close.Text=="×") then
+                if clickVisible(close) then record("已操作關閉按鈕"); task.wait(0.4) end
+            end
+            if eventFrame() then notify("抽獎測試","請關閉抽獎介面，讓角色恢復掛機",5) end
             local untilAt=tick()+20
             while checkAlive(root,hum) and eventFrame() and tick()<untilAt do task.wait(0.2) end
         end
