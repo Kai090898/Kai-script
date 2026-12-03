@@ -4327,6 +4327,154 @@ do
     end)
 end
 
+-- ===== V7 抽獎狀態探測：免開介面（唯讀）=====
+do
+    local tab = Window:CreateTab("每小時抽獎")
+    local active, reminders = true, true
+    local lastRaw, lastChange, deadline, alerted = nil, nil, nil, false
+    local lastKey, lastState, log = nil, nil, {}
+    local summary = "尚未讀取"
+    local function visible(obj)
+        local p = obj
+        while p do
+            if p:IsA("GuiObject") and not p.Visible then return false end
+            if p:IsA("ScreenGui") and not p.Enabled then return false end
+            p = p.Parent
+        end
+        return true
+    end
+    local function record(t)
+        log[#log+1] = os.date("%H:%M:%S") .. " " .. t
+        if #log > 120 then table.remove(log,1) end
+    end
+    -- Read only already replicated objects on the lottery desk.
+    local function deskSnapshot(desk)
+        if not desk then return "未載入", nil end
+        local lines, clock = {}, nil
+        local function add(t)
+            if #lines < 30 then lines[#lines+1] = string.sub(t,1,160) end
+        end
+        local function relevant(k)
+            k=string.lower(k)
+            return string.find(k,"lottery",1,true) or string.find(k,"draw",1,true) or string.find(k,"timer",1,true) or string.find(k,"countdown",1,true) or string.find(k,"register",1,true) or string.find(k,"entries",1,true) or string.find(k,"remaining",1,true) or string.find(k,"round",1,true) or string.find(k,"state",1,true) or string.find(k,"倒數",1,true) or string.find(k,"報名",1,true) or string.find(k,"抽獎",1,true)
+        end
+        local function inspect(o)
+            for k,v in pairs(o:GetAttributes()) do
+                if relevant(k) and (type(v)=="string" or type(v)=="boolean" or type(v)=="number") then
+                    add(o.Name.."."..k.."="..tostring(v))
+                end
+            end
+            if o:IsA("ProximityPrompt") then
+                add(o.Name..": "..o.ActionText.." Enabled="..tostring(o.Enabled))
+            elseif o:IsA("TextLabel") or o:IsA("TextButton") then
+                local t=o.Text or ""
+                if t~="" then
+                    add(o.Name..": "..t)
+                    local h,m,s=string.match(t,"(%d%d):(%d%d):(%d%d)")
+                    if h and tonumber(m)<60 and tonumber(s)<60 then clock=tonumber(h)*3600+tonumber(m)*60+tonumber(s) end
+                end
+            elseif (o:IsA("BoolValue") or o:IsA("StringValue") or o:IsA("NumberValue") or o:IsA("IntValue")) and relevant(o.Name) then
+                add(o.Name.."="..tostring(o.Value))
+            end
+        end
+        inspect(desk)
+        for _,o in ipairs(desk:GetDescendants()) do inspect(o) end
+        table.sort(lines)
+        return #lines>0 and table.concat(lines," | ") or "無公開活動資料",clock
+    end
+    local function scan()
+        local pg = game:GetService("Players").LocalPlayer:FindFirstChild("PlayerGui")
+        local gui = pg and pg:FindFirstChild("EventHubGui")
+        local frame = gui and gui:FindFirstChild("Frame")
+        local desk = workspace:FindFirstChild("EventDesk_Lottery") or workspace:FindFirstChild("EventDesk_Lottery",true)
+        local snapshot,worldClock=deskSnapshot(desk)
+        local deskInfo = desk and "抽獎桌存在" or "抽獎桌未載入"
+        if desk then
+            local p = desk:FindFirstChildWhichIsA("ProximityPrompt",true)
+            if p then deskInfo = deskInfo .. " | Prompt=" .. tostring(p.Enabled) .. " " .. p.ActionText end
+        end
+        local mode = not gui and "GUI不存在" or not frame and "Frame不存在" or visible(frame) and "介面開啟" or "介面隱藏"
+        local clock, count, state, heading = nil, "--", "未知", false
+        local registered, open, full = false,false,false
+        if frame then
+            for _, obj in ipairs(frame:GetDescendants()) do
+                if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+                    local t = obj.Text or ""
+                    local lower = string.lower(t)
+                    if string.find(t,"每小時抽獎",1,true) or string.find(lower,"hourly draw",1,true) then heading=true end
+                    local h,m,sec = string.match(t,"(%d%d):(%d%d):(%d%d)")
+                    if h and tonumber(m)<60 and tonumber(sec)<60 then clock=tonumber(h)*3600+tonumber(m)*60+tonumber(sec) end
+                    if string.find(t,"報名人數",1,true) or string.find(lower,"entries",1,true) then
+                        local a,b=string.match(t,"(%d+)%s*/%s*(%d+)")
+                        if a and b then count=a.." / "..b; full=tonumber(a)>=tonumber(b) end
+                    end
+                    if string.find(t,"已報名",1,true) or string.find(t,"報名成功",1,true) or string.match(lower,"^%s*registered%s*$") then registered=true end
+                    if obj:IsA("TextButton") and obj.Active and (string.find(t,"報名",1,true) or string.find(lower,"register",1,true)) then open=true end
+                end
+            end
+        end
+        if heading then state=registered and "已報名" or full and "名額已滿" or open and "可手動報名" or "等待報名" else clock=nil; count="--" end
+        return mode,clock,count,state,deskInfo,snapshot,worldClock
+    end
+    local function fmt(n)
+        if not n then return "--" end
+        n=math.max(0,math.floor(n))
+        return string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
+    end
+    tab:CreateSection("免開介面探測（唯讀）")
+    tab:CreateToggle({Name="提醒",CurrentValue=true,Callback=function(v) reminders=v end})
+    local function label(name)
+        return tab:CreateButton({Name=name,Callback=function() notify("抽獎探測",summary,5) end})
+    end
+    local a,b,c,d,e=label("介面 --"),label("原始倒數 --"),label("估計倒數 --"),label("報名 --"),label("抽獎桌 --")
+    local f=label("桌面資料 --")
+    local lastSnapshot, lastWorldClock = nil,nil
+    tab:CreateButton({Name="複製探測紀錄",Callback=function()
+        local t=table.concat(log,"\n")
+        if setclipboard then pcall(setclipboard,t) end
+        if writefile then pcall(writefile,"KaiLotteryV7.txt",t) end
+        notify("抽獎探測","紀錄 "..#log.." 行",4)
+    end})
+    task.spawn(function()
+        while active do
+            local ok,mode,raw,count,state,desk,snapshot,worldClock=pcall(scan)
+            if ok then
+                local now=tick()
+                if snapshot~=lastSnapshot then record("桌面資料: "..snapshot); lastSnapshot=snapshot end
+                if worldClock~=nil and worldClock~=lastWorldClock then
+                    record("桌面文字倒數: "..fmt(worldClock))
+                end
+                lastWorldClock=worldClock
+                local changed=raw~=nil and raw~=lastRaw
+                if changed then
+                    lastChange=now
+                    if mode=="介面開啟" or lastRaw~=nil then
+                        deadline=now+raw
+                        if raw>5 then alerted=false end
+                    end
+                end
+                if raw~=nil then lastRaw=raw end
+                local freshness=raw==nil and "無資料" or changed and "文字變動" or lastChange and now-lastChange>3 and "文字未更新" or "觀察中"
+                local estimate=deadline and math.max(0,deadline-now) or nil
+                local key=mode.." | "..freshness.." | "..state.." | "..count.." | "..desk
+                if key~=lastKey then record(key.." | 原始="..fmt(raw).." | 估計="..fmt(estimate)); lastKey=key end
+                summary=key.." | 桌面: "..snapshot
+                pcall(function()
+                    a:SetName(mode); b:SetName("原始 "..fmt(raw).." / "..freshness)
+                    c:SetName("估計 "..fmt(estimate)); d:SetName("報名 "..state.." / "..count..(mode~="介面開啟" and "（未確認）" or ""))
+                    e:SetName(desk)
+                    f:SetName(worldClock and "桌面文字倒數 "..fmt(worldClock) or "桌面 "..string.sub(snapshot,1,80))
+                end)
+                if reminders and mode=="介面開啟" and state=="可手動報名" and lastState~=state then notify("每小時抽獎","可手動報名",5) end
+                if reminders and estimate and estimate<=0 and not alerted then alerted=true; notify("每小時抽獎","估計倒數已到，請手動開啟介面確認",5) end
+                lastState=mode=="介面開啟" and state or nil
+            end
+            task.wait(1)
+        end
+    end)
+    UI:OnClose(function() active=false end)
+end
+
 -- ===== 設定 =====
 SetTab:CreateSection("設定")
 
