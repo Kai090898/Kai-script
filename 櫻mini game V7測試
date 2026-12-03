@@ -4433,22 +4433,47 @@ do
         n=math.max(0,math.floor(n))
         return string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
     end
-    tab:CreateSection("免開介面探測（唯讀）")
+    tab:CreateSection("V7-R3｜獨立整點預估（唯讀）")
     tab:CreateToggle({Name="提醒",CurrentValue=true,Callback=function(v) reminders=v end})
     local function label(name)
         return tab:CreateButton({Name=name,Callback=function() notify("抽獎探測",summary,5) end})
     end
-    local a,b,c,d,e=label("介面 --"),label("原始倒數 --"),label("估計倒數 --"),label("報名 --"),label("抽獎桌 --")
+    local a,b,c,d,e=label("介面 --"),label("原始倒數 --"),label("整點預估 "..fmt(target-clockNow())),label("報名 --"),label("抽獎桌 --")
     local f=label("桌面資料 --")
     local g=label("上次讀取 --")
     local lastSnapshot, lastWorldClock = nil,nil
+    record("V7-R3 啟動 | 初始整點預估="..fmt(target-clockNow()))
     tab:CreateButton({Name="複製探測紀錄",Callback=function()
         local t=table.concat(log,"\n")
         if setclipboard then pcall(setclipboard,t) end
         if writefile then pcall(writefile,"KaiLotteryV7.txt",t) end
         notify("抽獎探測","紀錄 "..#log.." 行",4)
     end})
+    -- Independent timer: no dependency on the desk, GUI, or scan result.
     task.spawn(function()
+        local lastError
+        while active do
+            local ok,err=pcall(function()
+                local clock=clockNow()
+                if clock>=target then
+                    local oldTarget=target
+                    target=nextTarget(clock)
+                    if reminders and notifiedTarget~=oldTarget then
+                        notifiedTarget=oldTarget
+                        pcall(notify,"每小時抽獎","預估整點已到，請手動確認新一輪",5)
+                    end
+                end
+                c:SetName((calibrated and "校準預估 " or "整點預估 ")..fmt(target-clock))
+            end)
+            if not ok and tostring(err)~=lastError then
+                lastError=tostring(err)
+                record("獨立倒數錯誤: "..lastError)
+            end
+            task.wait(1)
+        end
+    end)
+    task.spawn(function()
+        local lastScanError
         while active do
             local ok,mode,raw,count,state,desk,snapshot,worldClock=pcall(scan)
             if ok then
@@ -4481,13 +4506,6 @@ do
                 end
                 lastRaw=raw
                 local freshness=raw==nil and "無資料" or changed and "文字變動" or lastChange and now-lastChange>3 and "文字未更新" or "觀察中"
-                if clock>=target then
-                    if reminders and notifiedTarget~=target then
-                        notifiedTarget=target
-                        notify("每小時抽獎","預估整點已到，請手動確認新一輪",5)
-                    end
-                    target=nextTarget(clock)
-                end
                 local estimate=math.max(0,target-clock)
                 if mode~="介面開啟" or raw==nil then
                     state="未取得即時資料"
@@ -4498,7 +4516,6 @@ do
                 summary=key.." | 預估="..fmt(estimate).." | 桌面: "..snapshot
                 pcall(function()
                     a:SetName(mode); b:SetName("原始 "..fmt(raw).." / "..freshness)
-                    c:SetName((calibrated and "校準預估 " or "整點預估 ")..fmt(estimate))
                     d:SetName("報名 "..state.." / "..count)
                     g:SetName(lastConfirmed and "上次讀取 "..lastConfirmed or "上次讀取 --")
                     e:SetName(desk)
@@ -4506,6 +4523,9 @@ do
                 end)
                 if reminders and mode=="介面開啟" and state=="可手動報名" and lastState~=state then notify("每小時抽獎","可手動報名",5) end
                 lastState=mode=="介面開啟" and state or nil
+            elseif tostring(mode)~=lastScanError then
+                lastScanError=tostring(mode)
+                record("介面探測錯誤: "..lastScanError)
             end
             task.wait(1)
         end
