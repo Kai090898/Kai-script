@@ -1002,6 +1002,7 @@ do
             end
         end,
     })
+    FarmAPI.setPetal = function(v) tPetal:Set(v) end
     -- 不存檔：避免下次載入設定時一開腳本就自己開始撿花、亂跑
 
     local tAutoNoclip = AfkTab:CreateToggle({
@@ -1365,6 +1366,7 @@ do
             end
         end,
     })
+    FarmAPI.setFlip = function(v) tFlip:Set(v) end
     -- 不存檔：避免下次載入設定時一啟動就自動點
 
     local iFlipDelay = AfkTab:CreateInput({
@@ -4433,7 +4435,7 @@ do
         n=math.max(0,math.floor(n))
         return string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
     end
-    tab:CreateSection("V7-R3｜獨立整點預估（唯讀）")
+    tab:CreateSection("V7-R4｜抽獎報名測試")
     tab:CreateToggle({Name="提醒",CurrentValue=true,Callback=function(v) reminders=v end})
     local function label(name)
         return tab:CreateButton({Name=name,Callback=function() notify("抽獎探測",summary,5) end})
@@ -4442,13 +4444,175 @@ do
     local f=label("桌面資料 --")
     local g=label("上次讀取 --")
     local lastSnapshot, lastWorldClock = nil,nil
-    record("V7-R3 啟動 | 初始整點預估="..fmt(target-clockNow()))
+    record("V7-R4 啟動 | 初始整點預估="..fmt(target-clockNow()))
     tab:CreateButton({Name="複製探測紀錄",Callback=function()
         local t=table.concat(log,"\n")
         if setclipboard then pcall(setclipboard,t) end
         if writefile then pcall(writefile,"KaiLotteryV7.txt",t) end
         notify("抽獎探測","紀錄 "..#log.." 行",4)
     end})
+    -- One bounded attempt using normal nearby interaction and the existing joystick.
+    local autoRegister, busy, cancel, closed = false,false,false,false
+    local registeredHour, attemptedTarget = nil,nil
+    local runStatus = "待命"
+    local statusButton=tab:CreateButton({Name="自動報名：待命",Callback=function() notify("抽獎測試",runStatus,4) end})
+    local function setStatus(t)
+        runStatus=t
+        record("報名測試: "..t)
+        pcall(function() statusButton:SetName("自動報名："..t) end)
+    end
+    local function checkAlive(root,hum)
+        return active and not cancel and root and hum and root==getRoot() and hum.Health>0
+    end
+    local function clickVisible(btn)
+        if not btn or not visible(btn) or not btn:IsA("GuiButton") or not btn.Active or btn.AbsoluteSize.X<1 or btn.AbsoluteSize.Y<1 then return false end
+        local gui=btn:FindFirstAncestorWhichIsA("ScreenGui")
+        local inset=Vector2.zero
+        if gui and not gui.IgnoreGuiInset then inset=GuiService:GetGuiInset() end
+        local pos=btn.AbsolutePosition+btn.AbsoluteSize/2+inset
+        if UI:IsOverMenu(pos.X,pos.Y) then return false end
+        local ok=pcall(function()
+            VIM:SendMouseButtonEvent(pos.X,pos.Y,0,true,game,0)
+            task.wait(0.08)
+            VIM:SendMouseButtonEvent(pos.X,pos.Y,0,false,game,0)
+        end)
+        return ok
+    end
+    local function eventFrame()
+        local pg=LocalPlayer:FindFirstChild("PlayerGui")
+        local gui=pg and pg:FindFirstChild("EventHubGui")
+        local frame=gui and gui:FindFirstChild("Frame")
+        if frame and visible(frame) then return frame end
+    end
+    local function registerButton()
+        local frame=eventFrame()
+        if not frame then return nil end
+        local heading=false
+        for _,o in ipairs(frame:GetDescendants()) do
+            if o:IsA("TextLabel") and visible(o) and (string.find(o.Text,"每小時抽獎",1,true) or string.find(string.lower(o.Text),"hourly draw",1,true)) then heading=true end
+        end
+        if not heading then return nil end
+        for _,o in ipairs(frame:GetDescendants()) do
+            if o:IsA("TextButton") and visible(o) and o.Active then
+                local t=o.Text or ""
+                local low=string.lower(t)
+                if not string.find(t,"已報名",1,true) and not string.find(t,"報名成功",1,true) and not string.find(low,"registered",1,true)
+                    and (string.find(t,"報名",1,true) or string.match(low,"^%s*register%s*$") or string.find(low,"/ register",1,true)) then
+                    return o
+                end
+            end
+        end
+    end
+    local function walk(root,hum,dest,range,limit)
+        local start=tick()
+        local lastPos,lastTime=root.Position,tick()
+        while checkAlive(root,hum) and tick()-start<limit do
+            if (root.Position-dest).Magnitude<=range then Move.stop(hum,root); return true end
+            local wp=FarmAPI.detour and FarmAPI.detour(root.Position,dest)
+            Move.to(hum,root,wp or dest,false)
+            if tick()-lastTime>1.2 then
+                if (root.Position-lastPos).Magnitude<0.8 then hum.Jump=true end
+                lastPos,lastTime=root.Position,tick()
+            end
+            task.wait(0.12)
+        end
+        Move.stop(hum,root)
+        return false
+    end
+    local function attempt()
+        if busy or not active then return end
+        busy=true; cancel=false
+        local root,hum=getRoot(),getHumanoid()
+        local savedMode=Move.mode
+        local petal,flip=Move.users.petal,Move.users.flip
+        local startPos=root and root.Position
+        local paused=false
+        local ok,err=pcall(function()
+            if not root or not hum or hum.Health<=0 or hum.Sit then error("角色尚未就緒") end
+            local desk=workspace:FindFirstChild("EventDesk_Lottery")
+            local top=desk and desk:FindFirstChild("Tabletop")
+            local prompt=top and top:FindFirstChildWhichIsA("ProximityPrompt",true)
+            if not (top and top:IsA("BasePart") and prompt and prompt.Enabled) then error("找不到有效抽獎桌") end
+            if petal and not FarmAPI.setPetal then error("無法暫停撿花") end
+            if flip and not FarmAPI.setFlip then error("無法暫停翻機器人") end
+            paused=true
+            if petal then FarmAPI.setPetal(false) end
+            if flip then FarmAPI.setFlip(false) end
+            task.wait(0.6)
+            Move.stop(hum,root)
+            Move.mode=savedMode=="module" and "module" or "touch"
+            setStatus("搖桿走向抽獎桌")
+            local radius=math.max(2,math.min(prompt.MaxActivationDistance-1,7))
+            -- Walk toward the tabletop in XZ, but check actual 3D prompt distance.
+            local dest=Vector3.new(top.Position.X,root.Position.Y,top.Position.Z)
+            if not walk(root,hum,dest,radius,45) then error("走路逾時或已取消") end
+            if not checkAlive(root,hum) or not prompt.Parent or not prompt.Enabled or (root.Position-top.Position).Magnitude>prompt.MaxActivationDistance then error("未進入實際互動距離") end
+            setStatus("等待附近報名提示")
+            if not eventFrame() then
+                local pg=LocalPlayer:FindFirstChild("PlayerGui")
+                local prompts=pg and pg:FindFirstChild("ProximityPrompts")
+                local promptGui=prompts and prompts:FindFirstChild("Prompt")
+                local btn=promptGui and promptGui:FindFirstChild("TextButton",true)
+                if not clickVisible(btn) then error("找不到可點擊的附近提示，或選單遮住提示") end
+                local untilAt=tick()+5
+                while checkAlive(root,hum) and not eventFrame() and tick()<untilAt do task.wait(0.15) end
+            end
+            if not checkAlive(root,hum) or not eventFrame() then error("抽獎介面未開啟") end
+            setStatus("讀取報名狀態")
+            local untilAt=tick()+5
+            local clicked=false
+            repeat
+                local mode,raw,count,state=scan()
+                if mode=="介面開啟" and state=="已報名" then
+                    registeredHour=math.floor(clockNow()/3600)
+                    setStatus("已確認報名成功")
+                    return
+                end
+                if mode=="介面開啟" and state=="名額已滿" then error("名額已滿") end
+                local btn=registerButton()
+                if btn and not clicked then
+                    if not clickVisible(btn) then error("報名按鈕被遮住或無法點擊") end
+                    clicked=true
+                    setStatus("已點擊，等待成功文字")
+                    untilAt=tick()+6
+                end
+                task.wait(0.2)
+            until not checkAlive(root,hum) or tick()>=untilAt
+            error("未取得已報名確認")
+        end)
+        Move.stop(hum,root)
+        if not ok then setStatus("未完成："..tostring(err)) end
+        -- Do not walk while a modal is still open. Tell the user to close it.
+        if paused and active and not cancel and checkAlive(root,hum) and eventFrame() then
+            notify("抽獎測試","請關閉抽獎介面，讓角色恢復掛機",5)
+            local untilAt=tick()+20
+            while checkAlive(root,hum) and eventFrame() and tick()<untilAt do task.wait(0.2) end
+        end
+        if paused and checkAlive(root,hum) and startPos and not eventFrame() then
+            pcall(walk,root,hum,startPos,3,45)
+        end
+        Move.stop(hum,root)
+        Move.mode=savedMode
+        if paused and active and not closed and not eventFrame() then
+            if petal then pcall(FarmAPI.setPetal,true) end
+            if flip then pcall(FarmAPI.setFlip,true) end
+        elseif paused and active and eventFrame() then
+            notify("抽獎測試","介面仍開著，已安全停止；請手動恢復原本掛機",6)
+        end
+        busy=false
+    end
+    tab:CreateToggle({Name="整點自動報名（測試）",CurrentValue=false,Callback=function(v)
+        autoRegister=v
+        if not v and busy then cancel=true end
+    end})
+    tab:CreateButton({Name="立即測試報名一次",Callback=function()
+        if busy then notify("抽獎測試","正在執行中",3); return end
+        task.spawn(attempt)
+    end})
+    tab:CreateButton({Name="停止本次報名",Callback=function()
+        cancel=true; autoRegister=false; Move.stop(getHumanoid(),getRoot())
+    end})
+    UI:OnClose(function() closed=true; cancel=true; autoRegister=false end)
     -- Independent timer: no dependency on the desk, GUI, or scan result.
     task.spawn(function()
         local lastError
@@ -4458,6 +4622,10 @@ do
                 if clock>=target then
                     local oldTarget=target
                     target=nextTarget(clock)
+                    if autoRegister and not busy and attemptedTarget~=oldTarget then
+                        attemptedTarget=oldTarget
+                        task.delay(3,function() if active and autoRegister and not busy and registeredHour~=math.floor(clockNow()/3600) then attempt() end end)
+                    end
                     if reminders and notifiedTarget~=oldTarget then
                         notifiedTarget=oldTarget
                         pcall(notify,"每小時抽獎","預估整點已到，請手動確認新一輪",5)
