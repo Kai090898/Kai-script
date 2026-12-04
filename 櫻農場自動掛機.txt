@@ -1,4 +1,4 @@
--- 櫻 mini game｜農場自動掛機 Rejoin V3 + V7-R9 撿花與翻機器人｜集合點回升修正版（GitHub）
+-- 櫻 mini game｜農場自動掛機 Rejoin V3 + V7-R9 撿花與翻機器人｜固定座標踩踏修正版（GitHub）
 -- 第一次執行會將本腳本寫入執行器本地檔案，之後每次遊戲內傳送會排隊重新執行。
 local source = [======[
 -- 櫻 mini game｜農場全自動掛機（獨立農場掛機版）
@@ -1278,7 +1278,11 @@ do
     local stageLastPos,stageLastCheck=nil,0
     local missingSince=nil
     local retryAt=0
-    local stagePortal=nil
+    local stageEntryPos=nil
+    local entryTry=0
+    local entryOffsets={Vector3.new(4,0,0),Vector3.new(-4,0,0),Vector3.new(0,0,4),Vector3.new(0,0,-4)}
+    local entryTarget=nil
+    local entrySince=nil
     local function canFlip() return alive and flipOn and not farmBusy and not farmOpen() end
     local function clearTransit()
         Move.robotTransit=false
@@ -1286,7 +1290,8 @@ do
         Move.transitModule=false
         staged=false; stageRoot=nil; stageDeadline=nil
         stagePhase="idle"; stageLastPos=nil; stageLastCheck=0
-        missingSince=nil; retryAt=0; stagePortal=nil
+        missingSince=nil; retryAt=0
+        stageEntryPos=nil; entryTry=0; entryTarget=nil; entrySince=nil
     end
     local descentBase, descentRoot, descentReady, descentDeadline = nil,nil,false,nil
     local function clearDepth()
@@ -1383,24 +1388,6 @@ do
 
     -- Recovery is a separate phase: ascend once, restore collision, walk to the
     -- user-supplied surface waypoint, and only then resume normal downward-only flipping.
-    local function findStagePortal()
-        local best,bestD
-        for _,name in ipairs({"SakuraRestArea","RobotTreasureHunt"}) do
-            local folder=workspace:FindFirstChild(name)
-            if folder then
-                for _,o in ipairs(folder:GetDescendants()) do
-                    if o:IsA("BasePart") and o.CanTouch and o.Name:lower():find("teleport",1,true) then
-                        local d=flat(o.Position-stagePos).Magnitude
-                        if d<=12 and math.abs(o.Position.Y-stagePos.Y)<=6 and (not bestD or d<bestD) then
-                            best,bestD=o,d
-                        end
-                    end
-                end
-            end
-        end
-        return best
-    end
-
     local function beginRecovery(root)
         local oldBase=descentBase
         local wasLower=Move.flipDepthActive
@@ -1409,6 +1396,7 @@ do
         stageRoot=root
         stageDeadline=tick()+90
         stageLastPos=root.Position; stageLastCheck=tick()
+        stageEntryPos=nil; entryTry=0; entryTarget=nil; entrySince=nil
         Move.dir=nil
         Move.transitModule=false
         Move.robotTransit=true
@@ -1431,7 +1419,7 @@ do
         if stageRoot~=root then clearTransit(); clearDepth(); stageRoot=root end
         if staged then return true end
         if stagePhase=="idle" then
-            if robot and (robot.Position-root.Position).Magnitude<=farRange then
+            if robot and (robot.Position-root.Position).Magnitude<=farRange and math.abs(robot.Position.Y-root.Position.Y)<=12 then
                 staged=true; missingSince=nil
                 return true
             end
@@ -1454,60 +1442,110 @@ do
             stagePhase="walk"
             stageLastPos=root.Position; stageLastCheck=tick()
         end
+        local function arrived(dest)
+            return flat(dest-root.Position).Magnitude<=1.15
+        end
+        local function walkToStage(dest,label)
+            local left=flat(dest-root.Position).Magnitude
+            targetInfo=string.format("%s｜剩 %.1f 格｜Y %.1f",label,left,root.Position.Y)
+            Move.to(hum,root,dest,false)
+            if tick()-stageLastCheck>1.5 then
+                if stageLastPos and flat(root.Position-stageLastPos).Magnitude<0.45 and left>1.15 then
+                    Move.transitModule=not Move.transitModule
+                    hum.Jump=true
+                end
+                stageLastPos=root.Position; stageLastCheck=tick()
+            end
+        end
+        local function completeEntry()
+            Move.stop(hum,root)
+            Move.robotTransit=false; Move.transitModule=false
+            staged=true; stagePhase="idle"; missingSince=nil
+            stageEntryPos=nil; entryTarget=nil; entrySince=nil
+            setNoclipUser("flip",flipNoclip)
+            targetInfo="機器人區已確認，恢復翻機器人"
+            return true
+        end
+        local function movedThroughPortal()
+            return stageEntryPos and ((root.Position-stageEntryPos).Magnitude>14 or math.abs(root.Position.Y-stageEntryPos.Y)>6)
+        end
+        -- Do not depend on a streamed portal instance or its name. Walk onto the
+        -- measured coordinate, then step off and back on if entry is not confirmed.
+        setNoclipUser("flip",false)
+        setNoclipUser("petal",false)
         if stagePhase=="walk" then
-            setNoclipUser("flip",false)
-            setNoclipUser("petal",false)
             local off=stagePos-root.Position
-            local horizontal=flat(off).Magnitude
-            if horizontal<=1.5 and math.abs(off.Y)<=5 then
+            if flat(off).Magnitude<=7 and math.abs(off.Y)<=5 and not stageEntryPos then
+                stageEntryPos=root.Position
+            end
+            if movedThroughPortal() then
+                Move.stop(hum,root)
+                stagePhase="loading"
+                entrySince=tick()
+            elseif arrived(stagePos) and math.abs(off.Y)<=5 then
                 Move.stop(hum,root)
                 stagePhase="enter"
-                stagePortal=findStagePortal()
-                retryAt=tick()+3
-                stageLastPos=root.Position; stageLastCheck=tick()
-                targetInfo="已到集合點，等待進入機器人區"
+                stageEntryPos=root.Position
+                entrySince=tick()
+                targetInfo="已走到指定座標，等待踩踏觸發"
             else
-                -- No petal hazard detour here: this route is intentionally toward the portal.
-                targetInfo=string.format("走向集合點｜XZ %.1f｜Y %.1f",horizontal,off.Y)
-                Move.to(hum,root,stagePos,false)
-                if tick()-stageLastCheck>1.5 then
-                    if stageLastPos and flat(root.Position-stageLastPos).Magnitude<0.5 and horizontal>1.5 then
-                        Move.transitModule=not Move.transitModule
-                        hum.Jump=true
+                walkToStage(stagePos,"前往集合點 653.9, 3.2, -562.6")
+                return false
+            end
+        end
+        if stagePhase=="enter" or stagePhase=="stepoff" or stagePhase=="stepon" or stagePhase=="loading" then
+            local closeRobot=robot and (robot.Position-root.Position).Magnitude<=farRange and math.abs(robot.Position.Y-root.Position.Y)<=12
+            -- Require evidence of arrival below/in the new area, not merely a robot
+            -- visible through the floor while standing on the surface.
+            if closeRobot and (stagePhase=="loading" or movedThroughPortal() or math.abs(root.Position.Y-stagePos.Y)>5) then
+                return completeEntry()
+            end
+            if stagePhase~="loading" and movedThroughPortal() then
+                stagePhase="loading"; entrySince=tick()
+                Move.stop(hum,root)
+            end
+            if stagePhase=="loading" then
+                Move.stop(hum,root)
+                targetInfo="已偵測位置改變，等待機器人載入"
+                if closeRobot then return completeEntry() end
+                if tick()-entrySince>12 then
+                    if math.abs(root.Position.Y-stagePos.Y)<=5 then
+                        stagePhase="walk"; stageEntryPos=nil
+                    else
+                        targetInfo="位置已改變，仍等待機器人"
                     end
+                end
+                return false
+            end
+            if stagePhase=="enter" then
+                Move.stop(hum,root)
+                targetInfo="等待傳送觸發（直接使用座標，不搜尋名稱）"
+                if tick()-entrySince>=2 then
+                    entryTry=entryTry+1
+                    entryTarget=stagePos+entryOffsets[(entryTry-1)%#entryOffsets+1]
+                    stagePhase="stepoff"
                     stageLastPos=root.Position; stageLastCheck=tick()
                 end
                 return false
             end
-        end
-        if stagePhase=="enter" then
-            if robot and (robot.Position-root.Position).Magnitude<=farRange then
-                Move.stop(hum,root)
-                Move.robotTransit=false; Move.transitModule=false
-                staged=true; stagePhase="idle"; missingSince=nil
-                setNoclipUser("flip",flipNoclip)
-                return true
-            end
-            if stagePortal and stagePortal.Parent then
-                local dest=stagePortal.Position
-                local delta=dest-root.Position
-                if flat(delta).Magnitude>0.8 then
-                    Move.to(hum,root,dest,false)
-                    targetInfo="走向集合點附近傳送陣："..stagePortal.Name
+            if stagePhase=="stepoff" then
+                if arrived(entryTarget) then
+                    stagePhase="stepon"
+                    stageLastPos=root.Position; stageLastCheck=tick()
                 else
-                    Move.stop(hum,root)
-                    targetInfo="已踩向傳送陣，等待機器人載入"
+                    walkToStage(entryTarget,"重新踩踏：先走開")
+                    return false
                 end
-            else
-                Move.stop(hum,root)
-                targetInfo="集合點已到，等待機器人／未找到附近傳送陣"
             end
-            if tick()>=retryAt then
-                retryAt=tick()+3
-                stagePortal=findStagePortal()
-                if flat(stagePos-root.Position).Magnitude>20 and math.abs(stagePos.Y-root.Position.Y)<5 then stagePhase="walk" end
+            if stagePhase=="stepon" then
+                if arrived(stagePos) then
+                    Move.stop(hum,root)
+                    stagePhase="enter"; entrySince=tick(); stageEntryPos=root.Position
+                else
+                    walkToStage(stagePos,"重新踩踏：走回集合點")
+                end
+                return false
             end
-            return false
         end
         return false
     end
