@@ -1268,7 +1268,7 @@ do
     local tFlip
     local flipFly, descendOn, descendAmount, descendSpeed = false, false, 2, 2
     local flipNoclip=true
-    local stagePos=Vector3.new(653.9,3.2,-562.6)
+    local stagePos=Vector3.new(652.1,3.2,-552.7)
     local farRange=80
     local staged=false
     local stageRoot=nil
@@ -1487,7 +1487,7 @@ do
                 entrySince=tick()
                 stageLastPos=root.Position; stageLastCheck=tick()
             else
-                walkToStage(stagePos,"前往集合點 653.9, 3.2, -562.6")
+                walkToStage(stagePos,"前往集合點 652.1, 3.2, -552.7")
                 return false
             end
         end
@@ -1784,7 +1784,7 @@ do
         if n and n>=10 and n<=500 then farRange=n else notify("輸入錯誤","請輸入 10~500") end
     end})
     regNumber("robotFarRange",iFar,function() return farRange end,function(v) farRange=math.clamp(v,10,500) end)
-    AfkTab:CreateSection("集合點：653.9, 3.2, -562.6")
+    AfkTab:CreateSection("集合點：652.1, 3.2, -552.7")
     local iFlipDelay = AfkTab:CreateInput({
         Name = "翻機器人間隔（秒）",
         PlaceholderText = "預設 7.2（遊戲冷卻 7 秒）",
