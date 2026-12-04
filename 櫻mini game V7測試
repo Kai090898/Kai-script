@@ -1132,10 +1132,22 @@ do
     local skipUntil = setmetatable({}, {__mode = "k"})
     local tFlip
     local flipFly, descendOn, descendAmount, descendSpeed = false, false, 2, 2
-    local descentBase, descentRoot = nil,nil
+    local descentBase, descentRoot, descentReady, descentDeadline = nil,nil,false,nil
     local function clearDepth()
-        descentBase,descentRoot=nil,nil
+        descentBase,descentRoot,descentReady,descentDeadline=nil,nil,false,nil
         Move.flipY=nil; Move.flipDepthActive=false
+    end
+    local function beginDepth(root)
+        if not root or not descendOn then return end
+        descentRoot=root
+        descentBase=root.Position.Y
+        Move.dir=nil
+        Move.flipY=descentBase-descendAmount
+        Move.flipDownSpeed=descendSpeed
+        Move.flipDepthActive=true
+        descentReady=false
+        descentDeadline=tick()+math.max(5,descendAmount/math.max(descendSpeed,0.2)+8)
+        targetInfo=string.format("啟動下降：%.2f 格｜目標 Y %.2f",descendAmount,Move.flipY)
     end
     local function ser(v, d)
         d = d or 0
@@ -1216,11 +1228,14 @@ do
         local need = math.max(math.min(cd.MaxActivationDistance, 10) - 2, 4)
         local t0 = tick()
         local lastPos, lastCheck = root.Position, tick()
-        while flipOn and robot.Parent and robot.Transparency < 0.95
+        while flipOn and (not descendOn or descentReady) and robot.Parent and robot.Transparency < 0.95
             and root==getRoot() and hum.Health > 0 and tick() - t0 < 8 do
             local off=robot.Position-root.Position
-            if (descendOn and flat(off).Magnitude <= need) or off.Magnitude <= need then
+            if off.Magnitude <= need then
                 return true
+            end
+            if flat(off).Magnitude < 1 and math.abs(off.Y)>cd.MaxActivationDistance then
+                return false
             end
             local wp = FarmAPI.detour and FarmAPI.detour(root.Position, robot.Position)
             Move.to(hum, root, wp or robot.Position)
@@ -1235,22 +1250,23 @@ do
         return false
     end
 
-    local function lowerBeforeClick(hum,root,robot,cd)
+    local function prepareHeight(hum,root)
         if not descendOn then return true end
-        if descentRoot~=root then clearDepth(); descentRoot=root end
-        if not descentBase then descentBase=root.Position.Y end
-        local wanted=descentBase-descendAmount
-        -- Never rise to a changed setting or repeat the drop for every robot.
-        local goal=math.min(root.Position.Y,wanted)
-        Move.flipY=goal; Move.flipDepthActive=true; Move.flipDownSpeed=descendSpeed
-        local untilAt=tick()+math.min(45,math.max(3,(root.Position.Y-goal)/math.max(descendSpeed,0.1)+3))
-        while flipOn and descendOn and root==getRoot() and hum.Health>0 and robot.Parent and robot.Transparency<0.95 and tick()<untilAt do
-            local left=math.max(0,root.Position.Y-goal)
-            targetInfo=string.format("緩慢下降 %.2f 格｜目標 Y %.2f",left,goal)
-            if left<=0.2 then return true end
-            task.wait(0.1)
+        if descentRoot~=root or not Move.flipDepthActive then beginDepth(root) end
+        if descentReady then return true end
+        Move.stop(hum,root)
+        local goal=Move.flipY
+        local left=math.max(0,root.Position.Y-goal)
+        targetInfo=string.format("啟動下降中 %.2f 格｜目標 Y %.2f",left,goal)
+        if left<=0.2 then
+            descentReady=true
+            targetInfo=string.format("下降完成｜Y %.2f，開始翻機器人",root.Position.Y)
+            return true
         end
-        return flipOn and not descendOn
+        if tick()>=descentDeadline then
+            finish("下降未完成","未能到達指定高度，已停止自動翻機器人")
+        end
+        return false
     end
 
     local function step()
@@ -1258,6 +1274,8 @@ do
         if not (root and hum) or hum.Health <= 0 then
             return
         end
+        -- Initial descent always precedes target selection and horizontal travel.
+        if not prepareHeight(hum,root) then return end
         local robot, cd = nearestRobot(root)
         if not robot then
             targetInfo = "附近沒有可以點的機器人"
@@ -1275,7 +1293,7 @@ do
             return
         end
         -- 冷卻還沒到就先站在旁邊等（走路的時間也算在冷卻裡，所以不會浪費）
-        while flipOn and robot.Parent and robot.Transparency < 0.95
+        while flipOn and (not descendOn or descentReady) and robot.Parent and robot.Transparency < 0.95
             and tick() - lastClickAt < flipDelay + extraDelay do
             local left = flipDelay + extraDelay - (tick() - lastClickAt)
             targetInfo = string.format("%s 冷卻中，還要等 %.1f 秒", robot.Name, math.max(left, 0))
@@ -1290,12 +1308,7 @@ do
             return
         end
 
-        if not lowerBeforeClick(hum,root,robot,cd) then
-            targetInfo="下降未完成，暫停此目標"
-            skipUntil[robot]=tick()+5
-            return
-        end
-        if not flipOn or root~=getRoot() or hum.Health<=0 or not robot.Parent or not cd.Parent or robot.Transparency>=0.95 then return end
+        if not flipOn or (descendOn and not descentReady) or root~=getRoot() or hum.Health<=0 or not robot.Parent or not cd.Parent or robot.Transparency>=0.95 then return end
         if (robot.Position-root.Position).Magnitude>cd.MaxActivationDistance then
             targetInfo="目前高度超出正常點擊距離"
             skipUntil[robot]=tick()+5
@@ -1407,6 +1420,8 @@ do
             Move.flipFly=flipFly
             Move.setUser("flip", v)
             if v then
+                Move.stop(getHumanoid(),getRoot())
+                if descendOn then beginDepth(getRoot()) end
                 Move.check()
             else
                 Move.stop(getHumanoid(), getRoot())
@@ -1417,15 +1432,18 @@ do
     FarmAPI.setFlip = function(v) tFlip:Set(v) end
     -- 不存檔：避免下次載入設定時一啟動就自動點
 
-    AfkTab:CreateSection("翻機器人專用飄行與下降（R7）")
+    AfkTab:CreateSection("翻機器人專用飄行與啟動下降（R8）")
     local tFlipFly=AfkTab:CreateToggle({Name="翻機器人使用飄行",CurrentValue=false,Callback=function(v)
         flipFly=v; Move.flipFly=v
         if not v and not Move.flipDepthActive then Move.dropFly() end
     end})
     regToggle("robotFly",tFlipFly,function() return flipFly end)
-    local tDescend=AfkTab:CreateToggle({Name="靠近機器人後慢慢下降",CurrentValue=false,Callback=function(v)
+    local tDescend=AfkTab:CreateToggle({Name="啟動自動翻時慢慢下降",CurrentValue=false,Callback=function(v)
         descendOn=v; clearDepth()
-        if not v and not flipFly then Move.dropFly() end
+        if v and flipOn then
+            Move.stop(getHumanoid(),getRoot())
+            beginDepth(getRoot())
+        elseif not v and not flipFly then Move.dropFly() end
     end})
     regToggle("robotDescend",tDescend,function() return descendOn end)
     local iDepth=AfkTab:CreateInput({Name="下降距離（格）",PlaceholderText="預設 2；0~20",Callback=function(t)
@@ -4510,7 +4528,7 @@ do
         n=math.max(0,math.floor(n))
         return string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
     end
-    tab:CreateSection("V7-R7｜報名後自動關閉")
+    tab:CreateSection("V7-R8｜報名後自動關閉")
     tab:CreateToggle({Name="提醒",CurrentValue=true,Callback=function(v) reminders=v end})
     local function label(name)
         return tab:CreateButton({Name=name,Callback=function() notify("抽獎探測",summary,5) end})
@@ -4519,7 +4537,7 @@ do
     local f=label("桌面資料 --")
     local g=label("上次讀取 --")
     local lastSnapshot, lastWorldClock = nil,nil
-    record("V7-R7 啟動 | 初始整點預估="..fmt(target-clockNow()))
+    record("V7-R8 啟動 | 初始整點預估="..fmt(target-clockNow()))
     tab:CreateButton({Name="複製探測紀錄",Callback=function()
         local t=table.concat(log,"\n")
         if setclipboard then pcall(setclipboard,t) end
