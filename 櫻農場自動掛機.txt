@@ -1,4 +1,4 @@
--- 櫻 mini game｜農場自動掛機 Rejoin V3 + V7 撿花（GitHub）
+-- 櫻 mini game｜農場自動掛機 Rejoin V3 + V7-R9 撿花與翻機器人（GitHub）
 -- 第一次執行會將本腳本寫入執行器本地檔案，之後每次遊戲內傳送會排隊重新執行。
 local source = [======[
 -- 櫻 mini game｜農場全自動掛機（獨立農場掛機版）
@@ -170,10 +170,17 @@ local function getHumanoid() local c=player.Character; return c and c:FindFirstC
 local function getRoot() local c=player.Character; return c and c:FindFirstChild("HumanoidRootPart") end
 -- 掛機區與翻機器人之間互相呼叫用
 local FarmAPI = {}
+local function farmOpen()
+    local pg=player:FindFirstChild("PlayerGui")
+    local g=pg and pg:FindFirstChild("FarmGui")
+    local m=g and (g:FindFirstChild("Main") or g:FindFirstChildOfClass("Frame"))
+    return g and (not g:IsA("ScreenGui") or g.Enabled) and m and m:IsA("GuiObject") and m.Visible
+end
 
 -- ===== 穿透（Noclip）：自動撿花啟動時會自動打開 =====
 local noclipOn = false
 local noclipParts = {}
+local noclipUsers = {}
 
 local function restoreNoclip()
     for p in pairs(noclipParts) do
@@ -200,13 +207,10 @@ local noclipConn=RunService.Stepped:Connect(function()
     end
 end)
 
--- 讓下面的程式可以用 tNoclip:Set(true/false)
-local tNoclip = {}
-function tNoclip:Set(v)
-    noclipOn = v and true or false
-    if not noclipOn then
-        restoreNoclip()
-    end
+local function setNoclipUser(name,v)
+    noclipUsers[name]=v and true or nil
+    noclipOn=next(noclipUsers)~=nil
+    if not noclipOn then restoreNoclip() end
 end
 
 -- ===== 搖桿移動 =====
@@ -293,6 +297,10 @@ end
 
 -- 實際用的方式：模擬觸控找不到搖桿或不支援時，自動改用控制模組
 function Move.effective()
+    if Move.users.flip and Move.robotTransit then
+        return hasTouchApi and stickGeometry() and "touch" or "module"
+    end
+    if Move.users.flip and (Move.flipFly or Move.flipDepthActive) then return "fly" end
     if Move.mode == "moveto" then
         return "moveto"
     end
@@ -385,6 +393,7 @@ end
 
 -- 開始用搖桿前的檢查：找不到搖桿、或選單擋住搖桿時提醒
 function Move.check()
+    if Move.effective()=="fly" then return end
     if Move.mode == "touch" and Move.effective() ~= "touch" then
         notify("找不到螢幕搖桿", "已改用控制模組模擬搖桿；沒反應的話，到「移動方式」換一種", 6)
     elseif Move.effective() == "touch" then
@@ -444,7 +453,10 @@ function Move.flyStep(d)
     -- 垂直：維持在地面上方 hover 格；水平：朝目標移動，越靠近越慢
     local gy = groundYAt(root.Position)
     local vy = 0
-    if gy then
+    if Move.users.flip and Move.flipDepthActive and Move.flipY then
+        local down=root.Position.Y-Move.flipY
+        vy=down>0.08 and -math.min(Move.flipDownSpeed or 2,down*3) or 0
+    elseif gy then
         -- 地面高度做平滑，避免偵測到的地面忽高忽低，讓角色上下抖
         Move.gyF = Move.gyF and (Move.gyF + (gy - Move.gyF) * 0.15) or gy
         local err = (Move.gyF + Move.hover) - root.Position.Y
@@ -461,9 +473,11 @@ function Move.flyStep(d)
 end
 
 local moveConn=RunService.Heartbeat:Connect(function()
-    if not alive or farmBusy then
+    if not alive or farmBusy or farmOpen() then
         Move.dir=nil
-        Move.dropFly()
+        if alive and Move.users.flip and Move.effective()=="fly" and Move.bv and Move.bv.Parent==getRoot() then
+            Move.bv.Velocity=Vector3.zero
+        else Move.dropFly() end
         if Move.touching then sendTouch(2,Move.lx,Move.ly); Move.touching=false end
         return
     end
@@ -619,6 +633,12 @@ local function loadConfig(quiet)
     end
 end
 
+pauseFlowers=function()
+    Move.stop(getHumanoid(),getRoot())
+    if Move.users.flip and Move.bv and Move.bv.Parent==getRoot() then Move.bv.Velocity=Vector3.zero else Move.dropFly() end
+    if Move.touching then sendTouch(2,Move.lx,Move.ly); Move.touching=false end
+end
+
 -- ========== 自動撿花（含移動方式）==========
 local AfkTab = Window:CreateTab("自動撿花")
 
@@ -682,14 +702,7 @@ AfkTab:CreateSection("掛機")
 
 do
     local petalOn = false
-    local function farmOpen()
-        local pg=player:FindFirstChild("PlayerGui")
-        local g=pg and pg:FindFirstChild("FarmGui")
-        local m=g and (g:FindFirstChild("Main") or g:FindFirstChildOfClass("Frame"))
-        return g and (not g:IsA("ScreenGui") or g.Enabled) and m and m:IsA("GuiObject") and m.Visible
-    end
-    local function canCollect() return alive and petalOn and not farmBusy and not farmOpen() end
-    pauseFlowers=function() Move.stop(getHumanoid(),getRoot()); Move.dropFly(); if Move.touching then sendTouch(2,Move.lx,Move.ly); Move.touching=false end end
+    local function canCollect() return alive and petalOn and not farmBusy and not farmOpen() and not Move.users.flip end
     local petalRange = 120
     local goHomeOn = true                            -- 撿完花走回掛機點
     local homePos = Vector3.new(652, 4, -598)        -- 掛機區的重生點
@@ -768,9 +781,7 @@ do
             homePos = z.home  -- 草地區、木板區的掛機點自動換成預設的
             onHomeChanged()
         end
-        if petalOn then
-            buildWalls()  -- 自動撿花開著時，牆也跟著換位置
-        end
+        if canCollect() then buildWalls() end
     end
 
     -- ===== 避開傳送陣 =====
@@ -1046,11 +1057,15 @@ do
         end
     end
 
+    local autoNoclipOn = true
     task.spawn(function()
         local wasOn = false
         while alive do
-            Move.setUser("petal",canCollect())
-            if canCollect() then
+            local collecting=canCollect()
+            Move.setUser("petal",collecting)
+            setNoclipUser("petal",collecting and autoNoclipOn and Move.mode~="fly")
+            if collecting then
+                if not wasOn then buildWalls() end
                 wasOn = true
                 local root = getRoot()
                 local hum = getHumanoid()
@@ -1079,8 +1094,9 @@ do
                 if wasOn then
                     wasOn = false
                     local root, hum = getRoot(), getHumanoid()
-                    if root and hum then
-                        Move.stop(hum, root)  -- 停下來
+                    clearWalls()
+                    if root and hum and not Move.users.flip then
+                        Move.stop(hum, root)
                     end
                 end
                 task.wait(0.3)
@@ -1103,29 +1119,21 @@ do
         setZone(v)
     end)
 
-    local autoNoclip = false  -- 穿透是不是由「自動撿花」幫你打開的
-    local autoNoclipOn = true  -- 撿花時要不要自動開穿透
     local tPetal = AfkTab:CreateToggle({
         Name = "自動撿花（走過去）",
         CurrentValue = false,
         Callback = function(v)
             petalOn = v
             Move.setUser("petal", v)
-            if v then
+            if v and canCollect() then
                 buildWalls()
                 Move.check()
             else
                 clearWalls()
-                Move.stop(getHumanoid(), getRoot())
+                if not Move.users.flip then Move.stop(getHumanoid(), getRoot()) end
             end
             -- 啟動時自動開穿透，讓角色能直接穿過物件走過去；關閉時只還原自己開的那次
-            if v and autoNoclipOn and Move.mode ~= "fly" and not noclipOn then
-                autoNoclip = true
-                pcall(function() tNoclip:Set(true) end)
-            elseif not v and autoNoclip then
-                autoNoclip = false
-                pcall(function() tNoclip:Set(false) end)
-            end
+            setNoclipUser("petal",v and autoNoclipOn and Move.mode~="fly" and not Move.users.flip)
             saveConfig(true)
         end,
     })
@@ -1138,6 +1146,7 @@ do
         CurrentValue = true,
         Callback = function(v)
             autoNoclipOn = v
+            setNoclipUser("petal",canCollect() and v and Move.mode~="fly")
         end,
     })
     regToggle("autoNoclip", tAutoNoclip, function() return autoNoclipOn end)
@@ -1148,11 +1157,7 @@ do
         noclipConn:Disconnect()
         moveConn:Disconnect()
         clearWalls()
-        if autoNoclip then
-            autoNoclip = false
-            noclipOn = false
-            restoreNoclip()
-        end
+        setNoclipUser("petal",false)
     end)
 
     local iPetalRange = AfkTab:CreateInput({
@@ -1240,6 +1245,449 @@ end
 AfkTab:CreateSection("跨服撿花設定")
 AfkTab:CreateButton({Name="儲存撿花設定",Callback=function() saveConfig() end})
 AfkTab:CreateButton({Name="載入撿花設定",Callback=function() loadingFlowerConfig=true; loadConfig(false); loadingFlowerConfig=false end})
+-- ========== 自動翻機器人 ==========
+local AfkTab = Window:CreateTab("自動翻機器人")
+AfkTab:CreateSection("翻機器人")
+
+do
+    local flipOn = false
+    local flipDelay = 7.2         -- 遊戲每 7 秒才能點一次，多留 0.2 秒保險
+    local lastClickAt = 0
+    local jackpotFlowers = 3000   -- 中大獎會增加的花朵數（判斷用）
+    local targetInfo = "--"        -- 目前的目標（顯示用）
+    local extraDelay = 0           -- 遊戲自己有冷卻：沒收到回應就自動多等一點
+    local failCount = setmetatable({}, {__mode = "k"})
+    local lastResult, lastResultTime = nil, 0
+    local skipUntil = setmetatable({}, {__mode = "k"})
+    local tFlip
+    local flipFly, descendOn, descendAmount, descendSpeed = false, false, 2, 2
+    local flipNoclip=true
+    local stagePos=Vector3.new(653.9,3.2,-562.6)
+    local farRange=80
+    local staged=false
+    local stageRoot=nil
+    local stageDeadline=nil
+    local function canFlip() return alive and flipOn and not farmBusy and not farmOpen() end
+    local function clearTransit()
+        Move.robotTransit=false
+        staged=false; stageRoot=nil; stageDeadline=nil
+    end
+    local descentBase, descentRoot, descentReady, descentDeadline = nil,nil,false,nil
+    local function clearDepth()
+        descentBase,descentRoot,descentReady,descentDeadline=nil,nil,false,nil
+        Move.flipY=nil; Move.flipDepthActive=false
+    end
+    local function beginDepth(root)
+        if not root or not descendOn then return end
+        descentRoot=root
+        descentBase=root.Position.Y
+        Move.dir=nil
+        Move.flipY=descentBase-descendAmount
+        Move.flipDownSpeed=descendSpeed
+        Move.flipDepthActive=true
+        descentReady=false
+        descentDeadline=tick()+math.max(5,descendAmount/math.max(descendSpeed,0.2)+8)
+        targetInfo=string.format("啟動下降：%.2f 格｜目標 Y %.2f",descendAmount,Move.flipY)
+    end
+    local function ser(v, d)
+        d = d or 0
+        if type(v) == "table" and d < 3 then
+            local t = {}
+            for k, x in pairs(v) do
+                table.insert(t, tostring(k) .. "=" .. ser(x, d + 1))
+            end
+            return "{" .. table.concat(t, ", ") .. "}"
+        end
+        return tostring(v)
+    end
+
+    -- 聽伺服器傳回來的點擊結果（沒中獎時會收到 type = "miss"）
+    task.spawn(function()
+        local ev = game:GetService("ReplicatedStorage"):WaitForChild("RobotGameEvent", 10)
+        if ev and ev:IsA("RemoteEvent") then
+            ev.OnClientEvent:Connect(function(...)
+                lastResult = {...}
+                lastResultTime = tick()
+            end)
+        else
+            warn("[卡依腳本] 找不到 RobotGameEvent，自動翻機器人無法判斷結果")
+        end
+    end)
+
+    -- 讀畫面上的花朵數（例如「🌸 5897 / 5000」或「🌸 5,897」）
+    local function dig(root, ...)
+        local cur = root
+        for _, name in ipairs({...}) do
+            cur = cur and cur:FindFirstChild(name)
+        end
+        return cur
+    end
+
+    local function readFlowers()
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if not pg then
+            return nil
+        end
+        local lbl = dig(pg, "HintPurchaseUI", "FlowerCard", "FlowerText")
+            or dig(pg, "PinballGui", "Main", "Frame", "TextLabel")
+        local num = lbl and tostring(lbl.Text):match("([%d,]+)")
+        return num and tonumber((num:gsub(",", "")))
+    end
+
+    local function finish(title, msg)
+        flipOn = false
+        setNoclipUser("flip",false)
+        clearTransit()
+        Move.stop(getHumanoid(), getRoot())
+        pcall(function() tFlip:Set(false) end)
+        notify(title, msg, 10)
+    end
+
+    local function nearestRobot(root)
+        local hunt = workspace:FindFirstChild("RobotTreasureHunt")
+        local folder = hunt and hunt:FindFirstChild("Robots")
+        if not folder then
+            return nil
+        end
+        local best, bestD, bestCd
+        for _, r in ipairs(folder:GetChildren()) do
+            if r:IsA("BasePart") and (skipUntil[r] or 0) < tick()
+                and r.Transparency < 0.95 then  -- 被翻掉消失的（變透明）不點
+                local cd = r:FindFirstChildOfClass("ClickDetector")
+                if cd and not (FarmAPI.inHazard and FarmAPI.inHazard(r.Position)) then
+                    local d = (r.Position - root.Position).Magnitude
+                    if not bestD or d < bestD then
+                        best, bestD, bestCd = r, d, cd
+                    end
+                end
+            end
+        end
+        return best, bestCd
+    end
+
+    -- First walk to the staging area if no nearby eligible robot is streamed.
+    local function stageIfFar(root,hum,robot)
+        if stageRoot~=root then clearTransit(); stageRoot=root end
+        if staged then return true end
+        if not Move.robotTransit and robot and flat(robot.Position-root.Position).Magnitude<=farRange then staged=true; return true end
+        if flat(stagePos-root.Position).Magnitude<=4 then
+            Move.stop(hum,root)
+            Move.robotTransit=false; staged=true
+            setNoclipUser("flip",flipNoclip)
+            return true
+        end
+        if not stageDeadline then stageDeadline=tick()+90 end
+        if tick()>=stageDeadline then
+            finish("集合點未到達","走路逾時，已停止翻機器人")
+            return false
+        end
+        Move.robotTransit=true
+        setNoclipUser("flip",false)
+        setNoclipUser("petal",false)
+        Move.dropFly()
+        targetInfo=string.format("前往機器人集合點｜剩 %.1f 格",flat(stagePos-root.Position).Magnitude)
+        local wp=FarmAPI.detour and FarmAPI.detour(root.Position,stagePos)
+        Move.to(hum,root,wp or stagePos,false)
+        return false
+    end
+
+    -- 走到機器人旁邊（進入點擊距離內）
+    local function approach(hum, root, robot, cd)
+        local need = math.max(math.min(cd.MaxActivationDistance, 10) - 2, 4)
+        local t0 = tick()
+        local lastPos, lastCheck = root.Position, tick()
+        while canFlip() and (not descendOn or descentReady) and robot.Parent and robot.Transparency < 0.95
+            and root==getRoot() and hum.Health > 0 and tick() - t0 < 8 do
+            local off=robot.Position-root.Position
+            if off.Magnitude <= need then
+                return true
+            end
+            if flat(off).Magnitude < 1 and math.abs(off.Y)>cd.MaxActivationDistance then
+                return false
+            end
+            local wp = FarmAPI.detour and FarmAPI.detour(root.Position, robot.Position)
+            Move.to(hum, root, wp or robot.Position)
+            if tick() - lastCheck > 0.7 then
+                if (root.Position - lastPos).Magnitude < 1 and Move.effective()~="fly" then
+                    hum.Jump = true
+                end
+                lastPos, lastCheck = root.Position, tick()
+            end
+            task.wait(0.1)
+        end
+        return false
+    end
+
+    local function prepareHeight(hum,root)
+        if not descendOn then return true end
+        if descentRoot~=root or not Move.flipDepthActive then beginDepth(root) end
+        if descentReady then return true end
+        Move.stop(hum,root)
+        local goal=Move.flipY
+        local left=math.max(0,root.Position.Y-goal)
+        targetInfo=string.format("啟動下降中 %.2f 格｜目標 Y %.2f",left,goal)
+        if left<=0.2 then
+            descentReady=true
+            targetInfo=string.format("下降完成｜Y %.2f，開始翻機器人",root.Position.Y)
+            return true
+        end
+        if tick()>=descentDeadline then
+            finish("下降未完成","未能到達指定高度，已停止自動翻機器人")
+        end
+        return false
+    end
+
+    local function step()
+        local root, hum = getRoot(), getHumanoid()
+        if not (root and hum) or hum.Health <= 0 then
+            return
+        end
+        if not canFlip() then return end
+        local robot, cd = nearestRobot(root)
+        if not stageIfFar(root,hum,robot) then return end
+        setNoclipUser("flip",flipNoclip)
+        if not prepareHeight(hum,root) then return end
+        robot,cd=nearestRobot(root)
+        if not robot then
+            targetInfo = "附近沒有可以點的機器人"
+            return
+        end
+        targetInfo = string.format("%s 透明=%.2f 距離=%d", robot.Name, robot.Transparency,
+            (robot.Position - root.Position).Magnitude)
+        targetInfo = targetInfo .. string.format(" 等待+%.1fs", extraDelay)
+
+        -- 一定要走到機器人旁邊才點（不能遠距點擊）
+        local arrived = approach(hum, root, robot, cd)
+        Move.stop(hum, root)
+        if not arrived then
+            if canFlip() then skipUntil[robot] = tick() + 5 end
+            return
+        end
+        -- 冷卻還沒到就先站在旁邊等（走路的時間也算在冷卻裡，所以不會浪費）
+        while canFlip() and (not descendOn or descentReady) and robot.Parent and robot.Transparency < 0.95
+            and tick() - lastClickAt < flipDelay + extraDelay do
+            local left = flipDelay + extraDelay - (tick() - lastClickAt)
+            targetInfo = string.format("%s 冷卻中，還要等 %.1f 秒", robot.Name, math.max(left, 0))
+            task.wait(0.1)
+        end
+        if not (flipOn and robot.Parent) then
+            return
+        end
+        -- 走到之後、點之前，再確認一次它還在（可能剛好被別人翻掉了）
+        if robot.Transparency >= 0.95 then
+            skipUntil[robot] = tick() + 300
+            return
+        end
+
+        if not canFlip() or (descendOn and not descentReady) or root~=getRoot() or hum.Health<=0 or not robot.Parent or not cd.Parent or robot.Transparency>=0.95 then return end
+        if (robot.Position-root.Position).Magnitude>cd.MaxActivationDistance then
+            targetInfo="目前高度超出正常點擊距離"
+            skipUntil[robot]=tick()+5
+            return
+        end
+        local before = lastResultTime
+        local flowersBefore = readFlowers()
+        local function gained()
+            local f = readFlowers()
+            return (f and flowersBefore) and (f - flowersBefore) or nil
+        end
+        lastClickAt = tick()
+        pcall(fireclickdetector, cd)
+
+        -- 等伺服器回報結果
+        local t0 = tick()
+        while flipOn and tick() - t0 < 2.5 and lastResultTime <= before do
+            task.wait(0.05)
+        end
+
+        if lastResultTime > before then
+            -- 伺服器有回應，代表這隻已經翻過了，5 分鐘內不再點（它可能只是變透明、還留在場上）
+            skipUntil[robot] = tick() + 300
+            local d = lastResult and lastResult[1]
+            local kind = type(d) == "table" and d.type or d
+            if kind ~= "miss" then
+                -- 不是「沒中」：再等最多 2 秒看花朵有沒有增加，用來確認是不是真的中大獎
+                local t1, g = tick(), gained()
+                while flipOn and tick() - t1 < 2 and not (g and g >= jackpotFlowers) do
+                    task.wait(0.1)
+                    g = gained()
+                end
+                if g and g >= jackpotFlowers then
+                    finish("中大獎了！", "花朵 +" .. g)
+                else
+                    finish("收到不是 miss 的結果",
+                        "花朵沒有增加 " .. jackpotFlowers .. "，請自己確認：" .. ser(lastResult))
+                end
+            else
+                -- 就算事件寫 miss，只要花朵一次暴增也算中獎
+                local g = gained()
+                if g and g >= jackpotFlowers then
+                    finish("中大獎了！", "花朵 +" .. g)
+                end
+            end
+        else
+            -- 沒收到回應：很可能還在遊戲自己的冷卻裡，不能硬點。
+            -- 自動多等 0.5 秒（最多 6 秒），同一隻最多重試 3 次才換下一隻
+            extraDelay = math.min(extraDelay + 0.5, 6)
+            failCount[robot] = (failCount[robot] or 0) + 1
+            if failCount[robot] >= 3 then
+                failCount[robot] = nil
+                skipUntil[robot] = tick() + 5
+            end
+        end
+    end
+
+    task.spawn(function()
+        while alive do
+            if canFlip() then
+                local ok, err = pcall(step)
+                if not ok then
+                    warn("[卡依腳本] 自動翻機器人錯誤：" .. tostring(err))
+                    task.wait(1)
+                end
+                task.wait(0.1)
+            else
+                if flipOn and descentDeadline and not descentReady then descentDeadline=descentDeadline+0.3 end
+                if flipOn and stageDeadline and not staged then stageDeadline=stageDeadline+0.3 end
+                task.wait(0.3)
+            end
+        end
+    end)
+
+    -- 顯示目前正要點的機器人（除錯用，點一下可以複製）
+    do
+        local targetBtn = AfkTab:CreateButton({
+            Name = "目前目標  --",
+            Callback = function()
+                if setclipboard then
+                    pcall(setclipboard, targetInfo)
+                end
+                notify("目前目標", targetInfo, 4)
+            end,
+        })
+        task.spawn(function()
+            while alive do
+                targetBtn:SetName("目前目標  " .. targetInfo)
+                task.wait(0.3)
+            end
+        end)
+    end
+
+    tFlip = AfkTab:CreateToggle({
+        Name = "自動翻機器人（到有結果為止）",
+        CurrentValue = false,
+        Callback = function(v)
+            if v and not fireclickdetector then
+                notify("無法啟用", "這個執行器不支援 fireclickdetector")
+                task.defer(function()
+                    pcall(function() tFlip:Set(false) end)
+                end)
+                return
+            end
+            flipOn = v
+            setNoclipUser("flip",false)
+            clearTransit()
+            clearDepth()
+            Move.flipFly=flipFly
+            Move.setUser("flip", v)
+            if v then
+                Move.stop(getHumanoid(),getRoot())
+                Move.check()
+            else
+                Move.stop(getHumanoid(), getRoot())
+                Move.dropFly()
+            end
+            saveConfig(true)
+        end,
+    })
+    FarmAPI.setFlip = function(v) tFlip:Set(v) end
+    -- 啟用狀態於所有子設定註冊後登記，以便跨服正確載入。
+
+    AfkTab:CreateSection("翻機器人專用穿透、飄行與啟動下降（R9）")
+    local tFlipNoclip=AfkTab:CreateToggle({Name="翻機器人時自動穿透",CurrentValue=true,Callback=function(v)
+        flipNoclip=v
+        setNoclipUser("flip",flipOn and staged and v)
+    end})
+    regToggle("robotNoclip",tFlipNoclip,function() return flipNoclip end)
+    local tFlipFly=AfkTab:CreateToggle({Name="翻機器人使用飄行",CurrentValue=false,Callback=function(v)
+        flipFly=v; Move.flipFly=v
+        if not v and not Move.flipDepthActive then Move.dropFly() end
+    end})
+    regToggle("robotFly",tFlipFly,function() return flipFly end)
+    local tDescend=AfkTab:CreateToggle({Name="啟動自動翻時慢慢下降",CurrentValue=false,Callback=function(v)
+        descendOn=v; clearDepth()
+        if v and flipOn and staged then
+            Move.stop(getHumanoid(),getRoot())
+            if canFlip() then beginDepth(getRoot()) end
+        elseif not v and not flipFly then Move.dropFly() end
+    end})
+    regToggle("robotDescend",tDescend,function() return descendOn end)
+    local iDepth=AfkTab:CreateInput({Name="下降距離（格）",PlaceholderText="預設 2；0~20",Callback=function(t)
+        local n=tonumber(t)
+        if n and n>=0 and n<=20 then descendAmount=n else notify("輸入錯誤","請輸入 0~20") end
+    end})
+    regNumber("robotDescendAmount",iDepth,function() return descendAmount end,function(v) descendAmount=math.clamp(v,0,20) end)
+    local iSpeed=AfkTab:CreateInput({Name="下降速度（格／秒）",PlaceholderText="預設 2；0.2~10",Callback=function(t)
+        local n=tonumber(t)
+        if n and n>=0.2 and n<=10 then descendSpeed=n; Move.flipDownSpeed=n else notify("輸入錯誤","請輸入 0.2~10") end
+    end})
+    regNumber("robotDescendSpeed",iSpeed,function() return descendSpeed end,function(v) descendSpeed=math.clamp(v,0.2,10); Move.flipDownSpeed=descendSpeed end)
+
+    local iFar=AfkTab:CreateInput({Name="太遠時先前往集合點（格）",PlaceholderText="預設 80",Callback=function(t)
+        local n=tonumber(t)
+        if n and n>=10 and n<=500 then farRange=n else notify("輸入錯誤","請輸入 10~500") end
+    end})
+    regNumber("robotFarRange",iFar,function() return farRange end,function(v) farRange=math.clamp(v,10,500) end)
+    AfkTab:CreateSection("集合點：653.9, 3.2, -562.6")
+    local iFlipDelay = AfkTab:CreateInput({
+        Name = "翻機器人間隔（秒）",
+        PlaceholderText = "預設 7.2（遊戲冷卻 7 秒）",
+        Callback = function(text)
+            local n = tonumber(text)
+            if n and n >= 0 then
+                flipDelay = n
+                notify("已設定", "間隔 = " .. n .. " 秒")
+            else
+                notify("輸入錯誤", "請輸入數字")
+            end
+        end,
+    })
+    regNumber("flipDelay", iFlipDelay, function() return flipDelay end, function(v)
+        flipDelay = v
+    end)
+
+    local iJackpot = AfkTab:CreateInput({
+        Name = "大獎花朵數（判斷用）",
+        PlaceholderText = "預設 3000，中大獎會增加的花朵",
+        Callback = function(text)
+            local n = tonumber(text)
+            if n and n > 0 then
+                jackpotFlowers = n
+                notify("已設定", "大獎花朵數 = " .. n)
+            else
+                notify("輸入錯誤", "請輸入大於 0 的數字")
+            end
+        end,
+    })
+    regNumber("jackpotFlowers", iJackpot, function() return jackpotFlowers end, function(v)
+        jackpotFlowers = v
+    end)
+
+    regToggle("robotEnabled",tFlip,function() return flipOn end)
+    AfkTab:CreateButton({Name="儲存掛機設定",Callback=function() saveConfig() end})
+    UI:OnClose(function()
+        flipOn = false
+        clearTransit()
+        setNoclipUser("flip",false)
+        clearDepth()
+        Move.flipFly=false
+        Move.setUser("flip",false)
+        Move.stop(getHumanoid(),getRoot())
+        Move.dropFly()
+    end)
+end
+
+
 loadingFlowerConfig=true
 loadConfig(true)
 loadingFlowerConfig=false
@@ -1291,7 +1739,7 @@ task.spawn(function()
 end)
 UI:OnClose(function() alive=false end)
 env.KaiSakuraFarmTest={alive=function() return alive end,show=function() UI:SetVisibility(true) end}
-notify('櫻農場掛機','已載入；農場固定 20 秒檢查，新增獨立自動撿花',6)
+notify('櫻農場掛機','已載入；農場固定 20 秒檢查，撿花與翻機器人獨立開關',6)
 
 ]======]
 local path = 'KaiScript_SakuraFarmAFK_Rejoin_V3.lua'
