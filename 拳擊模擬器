@@ -1341,17 +1341,22 @@ end
 -- ====================================================================
 --  設定
 -- ====================================================================
-DungeonTab:CreateSection("地下城")
-DungeonTab:CreateButton({Name="拳擊額外腳本",Callback=function()
-    local ok, err = pcall(function()
-        loadstring(game:HttpGet("https://gist.githubusercontent.com/sausage-food11/f2731fe7224a835579fc830bcb0215fd/raw/6b699943b2dc68a464a38e9bd24fe14fdddedf8a/Punch%2520Simulator"))()
-    end)
-    if not ok then notify("拳擊額外腳本", tostring(err), 8) end
-end})
 do
     local monitor, autoExit, autoClaim = false, false, false
     local autoRespawn, respawned = false, false
-    local exited, claimed, announced = false, false, false
+    local exited, announced = false, false
+    local dungeonAlive=true
+    local claimMode="事件觸發"
+    local claimStatus="待命"
+    local claimLog={}
+    local claimState=nil
+    local manualClaim=false
+    local UIS=game:GetService("UserInputService")
+    local function logClaim(msg)
+        claimStatus=msg
+        table.insert(claimLog,string.format("[%.2f] %s",os.clock(),msg))
+        if #claimLog>100 then table.remove(claimLog,1) end
+    end
     local completed, quietSince, lastSample = false, nil, 0
     local previous, lastCount = {}, nil
     local waitSeconds = 10
@@ -1397,13 +1402,49 @@ do
         if not visible(btn) or not btn:IsA("GuiButton") or type(firesignal) ~= "function" then return false end
         return pcall(function() firesignal(btn.Activated) end)
     end
+    DungeonTab:CreateSection("01｜副本通關")
     DungeonTab:CreateToggle({Name="通關偵測",CurrentValue=false,Callback=function(v) monitor=v end})
     DungeonTab:CreateToggle({Name="通關自動退出",CurrentValue=false,Callback=function(v) autoExit=v end})
-    DungeonTab:CreateToggle({Name="自動領取獎勵",CurrentValue=false,Callback=function(v) autoClaim=v end})
+    DungeonTab:CreateSection("02｜獎勵領取・不限波數")
+    DungeonTab:CreateToggle({Name="自動領取獎勵",CurrentValue=false,Callback=function(v)
+        autoClaim=v
+        if not v then manualClaim=false end
+        logClaim(v and "自動領獎已啟動" or "自動領獎已停止")
+    end})
+    DungeonTab:CreateDropdown({Name="領獎方式",Options={"事件觸發","模擬點擊"},CurrentOption={claimMode},Callback=function(v)
+        local m=type(v)=="table" and v[1] or v
+        if m=="模擬點擊" or m=="事件觸發" then
+            claimMode=m
+            if claimState then
+                claimState.attempts=0; claimState.nextAt=os.clock()+0.5; claimState.pending=nil
+            end
+            logClaim("切換："..m)
+        end
+    end})
+    local claimStatusBtn=DungeonTab:CreateButton({Name="領獎狀態：待命",Callback=function()
+        notify("領獎狀態",claimStatus,5)
+    end})
+    DungeonTab:CreateSection("03｜領獎診斷")
+    DungeonTab:CreateButton({Name="手動觸發領獎（一次）",Callback=function()
+        manualClaim=true
+        if claimState then claimState.attempts=0; claimState.nextAt=os.clock() end
+        logClaim("等待手動領獎")
+    end})
+    DungeonTab:CreateButton({Name="複製領獎紀錄",Callback=function()
+        local msg=table.concat(claimLog,"\n")
+        if setclipboard then
+            local ok=pcall(setclipboard,msg)
+            if ok then notify("領獎紀錄","已複製 "..#claimLog.." 筆紀錄",4); return end
+        end
+        notify("領獎紀錄",msg:sub(-500),8)
+    end})
+    UI:OnClose(function() dungeonAlive=false; autoClaim=false; manualClaim=false end)
+    DungeonTab:CreateSection("04｜通關備援保護")
     DungeonTab:CreateToggle({Name="三層備援重生保護",CurrentValue=false,Callback=function(v) autoRespawn=v; quietSince=nil end})
-    local rewardSince, lastReward, stableSince
     task.spawn(function()
-        while task.wait(0.5) do
+        while dungeonAlive do
+            task.wait(0.5)
+            if not dungeonAlive then break end
             pcall(function()
                 local pg=LocalPlayer:FindFirstChild("PlayerGui")
                 local frame=path(pg,"DungeonMain","Frame")
@@ -1419,10 +1460,9 @@ do
                     completed,quietSince=false,nil
                     previous,lastCount={},nil
                 elseif inside and visible(frame) and n and n>=1 and n<51 then
-                    exited, claimed, announced=false,false,false
+                    exited, announced=false,false
                     completed,respawned,quietSince=false,false,nil
                     previous,lastCount={},nil
-                    rewardSince,lastReward,stableSince=nil,nil,nil
                 end
                 if inside and not visible(finish) and visible(frame) and n==51 and remaining==0 then
                     completed=true
@@ -1452,30 +1492,151 @@ do
                     quietSince=nil
                     previous,lastCount={},nil
                 end
-                local claim=path(finish,"ClaimButton")
-                if visible(claim) then
-                    if not rewardSince then claimed=false end
-                    rewardSince=rewardSince or os.clock()
-                    if autoClaim and not claimed and claim:IsA("GuiButton") and claim.Active and claim.Interactable and claim.AbsoluteSize.X>0 and claim.AbsoluteSize.Y>0 then
-                        claimed=true
-                        local ok, err=pcall(function()
-                            local vim=game:GetService("VirtualInputManager")
-                            local center=claim.AbsolutePosition+claim.AbsoluteSize/2
-                            local inset=game:GetService("GuiService"):GetGuiInset()
-                            local screen=claim:FindFirstAncestorWhichIsA("ScreenGui")
-                            if screen and not screen.IgnoreGuiInset then center=center+inset end
-                            vim:SendMouseButtonEvent(center.X,center.Y,0,true,game,0)
-                            task.wait(0.12)
-                            vim:SendMouseButtonEvent(center.X,center.Y,0,false,game,0)
-                        end)
-                    end
-                else
-                    rewardSince,lastReward,stableSince=nil,nil,nil
-                end
             end)
         end
     end)
+
+    -- Use only the selected method; never silently switch to the other.
+    local function ready(btn)
+        return visible(btn) and btn:IsA("GuiButton") and btn.Active and btn.Interactable
+            and btn.AbsoluteSize.X>1 and btn.AbsoluteSize.Y>1
+    end
+    local function claimCenter(btn)
+        local center=btn.AbsolutePosition+btn.AbsoluteSize/2
+        local screen=btn:FindFirstAncestorWhichIsA("ScreenGui")
+        if screen and not screen.IgnoreGuiInset then center=center+GuiService:GetGuiInset() end
+        return center
+    end
+    local function simulateClaim(btn)
+        local center=claimCenter(btn)
+        local cam=workspace.CurrentCamera
+        if not cam or center.X<0 or center.Y<0 or center.X>=cam.ViewportSize.X or center.Y>=cam.ViewportSize.Y then
+            return false,"按鈕座標超出畫面"
+        end
+        if UI:IsOverMenu(center.X,center.Y) then return false,"腳本視窗遮住領獎按鈕，請隱藏選單" end
+        -- Prefer touch on mobile so a virtual mouse pointer need not appear.
+        if UIS.TouchEnabled then
+            local id=71
+            local pressed=false
+            local ok,err=pcall(function()
+                VIM:SendTouchEvent(id,0,center.X,center.Y)
+                pressed=true
+                task.wait(0.08)
+                VIM:SendTouchEvent(id,2,center.X,center.Y)
+                pressed=false
+            end)
+            if pressed then pcall(function() VIM:SendTouchEvent(id,2,center.X,center.Y) end) end
+            if ok then return true,"模擬觸控" end
+            if pressed then return false,"觸控放開失敗："..tostring(err) end
+            -- Unsupported touch API: fall through to mouse within this mode.
+        end
+        local original
+        pcall(function() original=UIS:GetMouseLocation() end)
+        local oldIcon
+        pcall(function() oldIcon=UIS.MouseIconEnabled end)
+        local pressed=false
+        local ok,err=pcall(function()
+            VIM:SendMouseButtonEvent(center.X,center.Y,0,true,game,0)
+            pressed=true
+            task.wait(0.08)
+            VIM:SendMouseButtonEvent(center.X,center.Y,0,false,game,0)
+            pressed=false
+        end)
+        if pressed then pcall(function() VIM:SendMouseButtonEvent(center.X,center.Y,0,false,game,0) end) end
+        if original then pcall(function() VIM:SendMouseMoveEvent(original.X,original.Y,game) end) end
+        if oldIcon~=nil then pcall(function() UIS.MouseIconEnabled=oldIcon end) end
+        return ok,ok and "模擬滑鼠（已嘗試復位）" or tostring(err)
+    end
+    local function eventClaim(btn,attempt)
+        local name=attempt%2==1 and "Activated" or "MouseButton1Click"
+        local sig=btn[name]
+        if type(firesignal)=="function" then
+            local ok,err=pcall(function()
+                if name=="Activated" then firesignal(sig,nil,1) else firesignal(sig) end
+            end)
+            if ok then return true,"事件 "..name.." / firesignal" end
+            if type(getconnections)~="function" then return false,tostring(err) end
+        end
+        if type(getconnections)=="function" then
+            local ok,conns=pcall(getconnections,sig)
+            if ok and type(conns)=="table" then
+                local sent=0
+                for _,c in ipairs(conns) do
+                    local fired=pcall(function()
+                        if name=="Activated" then c:Fire(nil,1) else c:Fire() end
+                    end)
+                    if fired then sent+=1 end
+                end
+                return sent>0,"事件 "..name.." / getconnections "..sent.." 個"
+            end
+        end
+        return false,"此執行器不支援可用的按鈕事件"
+    end
+    task.spawn(function()
+        while dungeonAlive do
+            task.wait(0.15)
+            if not dungeonAlive then break end
+            local ok,err=pcall(function()
+                local pg=LocalPlayer:FindFirstChild("PlayerGui")
+                local finish=path(pg,"DungeonFinishUI","Frame")
+                local btn=path(finish,"ClaimButton")
+                local now=os.clock()
+                if not visible(btn) then
+                    if claimState then
+                        claimState.hiddenSince=claimState.hiddenSince or now
+                        if now-claimState.hiddenSince>=0.45 then
+                            if claimState.sent then logClaim("領獎介面已關閉（已確認介面反應）") end
+                            claimState=nil
+                        end
+                    end
+                    if manualClaim then manualClaim=false; logClaim("尚未找到領獎按鈕，請在獎勵畫面操作") end
+                    return
+                end
+                if not claimState or claimState.btn~=btn then
+                    claimState={btn=btn,attempts=0,nextAt=now,seenAt=now,pos=nil,sent=false}
+                    logClaim("偵測到領獎按鈕")
+                end
+                local st=claimState
+                st.hiddenSince=nil
+                if not (autoClaim or manualClaim) then return end
+                if not ready(btn) then return end
+                local pos=claimCenter(btn)
+                if not st.pos or (pos-st.pos).Magnitude>2 then
+                    st.pos=pos; st.stableAt=now; return
+                end
+                if now-(st.stableAt or now)<0.2 or now<st.nextAt then return end
+                if st.attempts>=4 then return end
+                st.attempts+=1
+                local mode=claimMode
+                local oneShot=manualClaim
+                manualClaim=false
+                local sent,how
+                if mode=="模擬點擊" then sent,how=simulateClaim(btn)
+                else sent,how=eventClaim(btn,st.attempts) end
+                st.sent=st.sent or sent
+                st.nextAt=os.clock()+1.8
+                logClaim(string.format("%s｜第 %d 次｜%s：%s",mode,st.attempts,sent and "已送出" or "失敗",tostring(how)))
+                if st.attempts>=4 then
+                    task.delay(1.8,function()
+                        if dungeonAlive and claimState==st and visible(btn) and st.attempts>=4 then
+                            logClaim("4 次後仍未確認領獎，停止重試；可切換領獎方式")
+                        end
+                    end)
+                end
+            end)
+            if not ok then logClaim("領獎錯誤："..tostring(err)) end
+            pcall(function() claimStatusBtn:SetName("領獎狀態："..claimStatus) end)
+        end
+    end)
 end
+
+DungeonTab:CreateSection("05｜額外工具")
+DungeonTab:CreateButton({Name="拳擊額外腳本",Callback=function()
+    local ok, err = pcall(function()
+        loadstring(game:HttpGet("https://gist.githubusercontent.com/sausage-food11/f2731fe7224a835579fc830bcb0215fd/raw/6b699943b2dc68a464a38e9bd24fe14fdddedf8a/Punch%2520Simulator"))()
+    end)
+    if not ok then notify("拳擊額外腳本", tostring(err), 8) end
+end})
 
 SetTab:CreateSection("效能與雜項")
 do
