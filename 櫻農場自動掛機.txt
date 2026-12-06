@@ -388,11 +388,13 @@ function Move.to(hum, root, pos, clamp)
 end
 
 function Move.stop(hum, root)
-    Move.dir = nil
-    if Move.mode == "moveto" and hum and root then
-        hum:MoveTo(root.Position)
-    end
+    Move.dir=nil
     Move.vec=Vector3.zero
+    if Move.touching then
+        sendTouch(2,Move.lx,Move.ly)
+        Move.touching=false
+    end
+    if Move.mode=="moveto" and hum and root then hum:MoveTo(root.Position) end
 end
 
 -- 放開搖桿（關閉腳本時用）
@@ -499,7 +501,14 @@ end
 
 local lastBadFrame=tick()
 local moveConn=RunService.Heartbeat:Connect(function(dt)
-    if dt>0.12 then lastBadFrame=tick() end
+    if dt>0.12 then
+        lastBadFrame=tick()
+        if Move.users.flip and Move.flipDepthActive and not Move.flipDepthReady then
+            Move.flipHoldUntil=math.max(Move.flipHoldUntil or 0,lastBadFrame+1.2)
+            Move.flipDepthStart=Move.flipHoldUntil
+            Move.flipHoldReason="畫面卡頓，等待重新穩定"
+        end
+    end
     if not alive or farmBusy or farmOpen() or (Move.users.flip and Move.robotSettling) then
         Move.dir=nil
         if alive and Move.users.flip and not Move.robotSettling and Move.effective()=="fly" and Move.bv and Move.bv.Parent==getRoot() then
@@ -697,63 +706,8 @@ end
 -- ========== 自動撿花（含移動方式）==========
 local AfkTab = Window:CreateTab("自動撿花")
 
-AfkTab:CreateSection("撿花移動方式")
-
-local dMove = AfkTab:CreateDropdown({
-    Name = "移動方式",
-    Options = MODE_NAMES,
-    CurrentOption = {Move.modeName},
-    Callback = function(opt)
-        local n = type(opt) == "table" and opt[1] or opt
-        if MODE_LABELS[n] then
-            Move.mode = MODE_LABELS[n]
-            Move.modeName = n
-        end
-    end,
-})
-regDropdown("moveMode", dMove, function() return Move.modeName end, function(v)
-    if MODE_LABELS[v] then
-        Move.mode = MODE_LABELS[v]
-        Move.modeName = v
-    end
-end)
-
-local iFlySpeed = AfkTab:CreateInput({
-    Name = "飄行速度",
-    PlaceholderText = "預設 30（只有「飄」會用到）",
-    Callback = function(text)
-        local n = tonumber(text)
-        if n and n >= 5 and n <= 150 then
-            Move.flySpeed = n
-            notify("已設定", "飄行速度 = " .. n)
-        else
-            notify("輸入錯誤", "請輸入 5~150 的數字")
-        end
-    end,
-})
-regNumber("flySpeed", iFlySpeed, function() return Move.flySpeed end, function(v)
-    Move.flySpeed = v
-end)
-
-local iHover = AfkTab:CreateInput({
-    Name = "飄行高度（離地幾格）",
-    PlaceholderText = "預設 4，太高會撿不到花",
-    Callback = function(text)
-        local n = tonumber(text)
-        if n and n >= 1 and n <= 30 then
-            Move.hover = n
-            notify("已設定", "飄行高度 = " .. n)
-        else
-            notify("輸入錯誤", "請輸入 1~30 的數字")
-        end
-    end,
-})
-regNumber("hover", iHover, function() return Move.hover end, function(v)
-    Move.hover = v
-end)
-
 -- 掛機
-AfkTab:CreateSection("掛機")
+AfkTab:CreateSection("01｜自動撿花")
 
 do
     local petalOn = false
@@ -1147,6 +1101,7 @@ do
                 entryTarget=nil; Move.petalUseModule=false
             end
             enteredRoot=root; entering=true; Move.petalTransit=true
+            Move.stop(getHumanoid(),root)
         end
         if entering then
             clearWalls()
@@ -1246,21 +1201,6 @@ do
         end
     end)
 
-    local dZone = AfkTab:CreateDropdown({
-        Name = "地塊選擇",
-        Options = {"草地區", "木板區", "全部"},
-        CurrentOption = {zoneName},
-        Callback = function(opt)
-            local z = type(opt) == "table" and opt[1] or opt
-            if ZONES[z] then
-                setZone(z)
-            end
-        end,
-    })
-    regDropdown("petalZone", dZone, function() return zoneName end, function(v)
-        setZone(v)
-    end)
-
     local tPetal = AfkTab:CreateToggle({
         Name = "自動撿花（走過去）",
         CurrentValue = false,
@@ -1290,6 +1230,22 @@ do
         end
     end)
     -- 啟用狀態獨立儲存，可跨服續掛
+
+    AfkTab:CreateSection("02｜撿花區域與防護")
+    local dZone = AfkTab:CreateDropdown({
+        Name = "地塊選擇",
+        Options = {"草地區", "木板區", "全部"},
+        CurrentOption = {zoneName},
+        Callback = function(opt)
+            local z = type(opt) == "table" and opt[1] or opt
+            if ZONES[z] then
+                setZone(z)
+            end
+        end,
+    })
+    regDropdown("petalZone", dZone, function() return zoneName end, function(v)
+        setZone(v)
+    end)
 
     local tAutoNoclip = AfkTab:CreateToggle({
         Name = "撿花時自動穿透",
@@ -1397,6 +1353,62 @@ do
 end
 
 
+AfkTab:CreateSection("03｜移動方式與飄行")
+
+local dMove = AfkTab:CreateDropdown({
+    Name = "移動方式",
+    Options = MODE_NAMES,
+    CurrentOption = {Move.modeName},
+    Callback = function(opt)
+        local n = type(opt) == "table" and opt[1] or opt
+        if MODE_LABELS[n] then
+            Move.mode = MODE_LABELS[n]
+            Move.modeName = n
+        end
+    end,
+})
+regDropdown("moveMode", dMove, function() return Move.modeName end, function(v)
+    if MODE_LABELS[v] then
+        Move.mode = MODE_LABELS[v]
+        Move.modeName = v
+    end
+end)
+
+local iFlySpeed = AfkTab:CreateInput({
+    Name = "飄行速度",
+    PlaceholderText = "預設 30（只有「飄」會用到）",
+    Callback = function(text)
+        local n = tonumber(text)
+        if n and n >= 5 and n <= 150 then
+            Move.flySpeed = n
+            notify("已設定", "飄行速度 = " .. n)
+        else
+            notify("輸入錯誤", "請輸入 5~150 的數字")
+        end
+    end,
+})
+regNumber("flySpeed", iFlySpeed, function() return Move.flySpeed end, function(v)
+    Move.flySpeed = v
+end)
+
+local iHover = AfkTab:CreateInput({
+    Name = "飄行高度（離地幾格）",
+    PlaceholderText = "預設 4，太高會撿不到花",
+    Callback = function(text)
+        local n = tonumber(text)
+        if n and n >= 1 and n <= 30 then
+            Move.hover = n
+            notify("已設定", "飄行高度 = " .. n)
+        else
+            notify("輸入錯誤", "請輸入 1~30 的數字")
+        end
+    end,
+})
+regNumber("hover", iHover, function() return Move.hover end, function(v)
+    Move.hover = v
+end)
+
+
 -- ========== 自動翻機器人 ==========
 local AfkTab = Window:CreateTab("自動翻機器人")
 AfkTab:CreateSection("01｜翻機器人")
@@ -1440,7 +1452,7 @@ do
             if camera then
                 zoomCamera=camera
                 zoomOriginal=camera.FieldOfView
-                zoomApplied=math.min(100,zoomOriginal+8)
+                zoomApplied=math.min(120,zoomOriginal+8)
                 camera.FieldOfView=zoomApplied
             end
         end
@@ -1475,6 +1487,7 @@ do
         descentBase,descentRoot,descentReady,descentDeadline=nil,nil,false,nil
         Move.flipY=nil; Move.flipDepthActive=false
         Move.flipDepthStart=nil; Move.flipHoldUntil=nil; Move.flipSlowCap=nil
+        Move.flipDepthReady=false; Move.flipHoldReason=nil
         descentLastY=nil; descentBacktracks=0
     end
     local function beginDepth(root)
@@ -1485,6 +1498,7 @@ do
         Move.flipY=descentBase-descendAmount
         Move.flipDownSpeed=descendSpeed
         Move.flipDepthStart=tick()
+        Move.flipDepthReady=false
         Move.flipDepthActive=true
         descentLastY=root.Position.Y; descentBacktracks=0
         descentReady=false
@@ -1620,7 +1634,11 @@ do
             end
         end
         if tick()>=stageDeadline then
-            finish("集合點未到達","回升或走路逾時，已停止翻機器人")
+            if stagePhase=="loading" then
+                finish("載入尚未穩定","等待畫面、角色及機器人載入逾時，未開始下降")
+            else
+                finish("集合點未到達","回升或走路逾時，已停止翻機器人")
+            end
             return false
         end
         if stagePhase=="rise" then
@@ -1772,22 +1790,25 @@ do
             Move.flipHoldUntil=now+3
             Move.flipSlowCap=math.min(descendSpeed,0.5)
             Move.flipDepthStart=now+3
-            descentDeadline=descentDeadline+8
+            Move.flipHoldReason="偵測位置回拉，暫停下降，等待重新穩定"
+            descentDeadline=math.max(descentDeadline,now+8+math.max(0,currentY-goal)/math.max(Move.flipSlowCap,0.1))
         end
         descentLastY=currentY
+        if now>=descentDeadline then
+            finish("下降未完成","畫面或下降長時間未穩定，已停止翻機器人")
+            return false
+        end
         if now<(Move.flipHoldUntil or 0) then
-            targetInfo="偵測位置回拉，暫停下降，等待重新穩定"
+            targetInfo=Move.flipHoldReason or "等待畫面重新穩定"
             return false
         end
         local left=math.max(0,currentY-goal)
         targetInfo=string.format("啟動下降中 %.2f 格｜目標 Y %.2f",left,goal)
         if left<=0.2 then
             descentReady=true
+            Move.flipDepthReady=true
             targetInfo=string.format("下降完成｜Y %.2f，開始翻機器人",root.Position.Y)
             return true
-        end
-        if tick()>=descentDeadline then
-            finish("下降未完成","未能到達指定高度，已停止自動翻機器人")
         end
         return false
     end
