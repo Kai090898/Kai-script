@@ -502,12 +502,14 @@ function Move.flyStep(d)
         hv=d*speed
     end
     Move.bv.Velocity = Vector3.new(hv.X, vy, hv.Z)
+    if Move.users.flip and FarmAPI.robotDiagMotion then FarmAPI.robotDiagMotion(root,vy,gy) end
 end
 
 local lastBadFrame=tick()
 local moveConn=RunService.Heartbeat:Connect(function(dt)
     if dt>0.12 then
         lastBadFrame=tick()
+        if Move.users.flip and FarmAPI.robotDiagLag then FarmAPI.robotDiagLag(dt) end
         if Move.users.flip and Move.flipDepthActive and not Move.flipDepthReady then
             Move.flipHoldUntil=math.max(Move.flipHoldUntil or 0,lastBadFrame+1.2)
             Move.flipDepthStart=Move.flipHoldUntil
@@ -1490,6 +1492,80 @@ do
     end
     local descentBase, descentRoot, descentReady, descentDeadline = nil,nil,false,nil
     local descentLastY,descentBacktracks=nil,0
+
+    -- Diagnostics are read-only; bounded buffers and a frozen pre-cleanup report.
+    local diag={rows={},events={},start=tick(),lastSample=0,lastLag=0,lagCount=0,maxFrame=0,attempt=0}
+    local lastFailure=nil
+    local function num(n) return type(n)=="number" and string.format("%.3f",n) or "--" end
+    local function vec(v) return v and string.format("(%.2f, %.2f, %.2f)",v.X,v.Y,v.Z) or "--" end
+    local function add(bucket,msg,limit)
+        table.insert(bucket,string.format("[+%.2fs] %s",tick()-diag.start,msg))
+        if #bucket>limit then table.remove(bucket,1) end
+    end
+    local function event(msg) add(diag.events,msg,180) end
+    local function report(reason)
+        local root,hum=getRoot(),getHumanoid()
+        local bv=Move.bv
+        local collidable,total=0,0
+        local char=LocalPlayer.Character
+        if char then
+            for _,part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    total+=1
+                    if part.CanCollide then collidable+=1 end
+                end
+            end
+        end
+        return table.concat({
+            "櫻農場自動掛機 V4｜翻機器人診斷",
+            "原因："..reason,
+            "執行時間："..num(tick()-diag.start).."s",
+            "狀態="..targetInfo.."｜階段="..stagePhase.."｜已入場="..tostring(staged),
+            "位置="..vec(root and root.Position).."｜實際速度="..vec(root and root.AssemblyLinearVelocity),
+            "碰撞部件="..collidable.."/"..total.."｜翻機器人穿透="..tostring(noclipUsers.flip==true).."｜撿花穿透="..tostring(noclipUsers.petal==true),
+            "Humanoid="..(hum and tostring(hum:GetState()) or "--").."｜地面材質="..(hum and tostring(hum.FloorMaterial) or "--"),
+            "控制方式="..Move.effective().."｜BodyVelocity="..tostring(bv~=nil and bv.Parent==root).."｜指令速度="..vec(bv and bv.Parent and bv.Velocity),
+            "開始Y="..num(descentBase).."｜目標Y="..num(Move.flipY).."｜最低Y="..num(diag.minY),
+            "回拉次數（原判斷）="..descentBacktracks.."｜單幀最大向上位移="..num(diag.maxUp),
+            "下降啟用="..tostring(descendOn).."｜下降距離="..num(descendAmount).."｜設定速度="..num(descendSpeed).."｜降速上限="..num(Move.flipSlowCap),
+            "下降進行中="..tostring(Move.flipDepthActive==true).."｜下降完成="..tostring(descentReady).."｜暫停剩餘="..num(math.max(0,(Move.flipHoldUntil or 0)-tick())).."s｜暫停原因="..tostring(Move.flipHoldReason or "--"),
+            "卡頓次數="..diag.lagCount.."｜最大幀間隔="..num(diag.maxFrame).."s｜農場忙碌="..tostring(farmBusy).."｜農場介面="..tostring(not not farmOpen()),
+            "設定：傳送等待="..settleSeconds.."｜穩定等待="..stableSeconds.."｜距離門檻="..farRange.."｜飄行="..tostring(flipFly).."｜穿透="..tostring(flipNoclip).."｜自動回升="..tostring(autoRise),
+            "\n=== 狀態事件（最近180筆） ===",
+            table.concat(diag.events,"\n"),
+            "\n=== 移動取樣（最近300筆） ===",
+            table.concat(diag.rows,"\n")
+        },"\n")
+    end
+    local function freeze(reason)
+        local ok,result=pcall(report,reason)
+        lastFailure=ok and result or ("翻機器人診斷｜"..reason.."\n報告錯誤："..tostring(result).."\n"..table.concat(diag.events,"\n"))
+    end
+    FarmAPI.robotDiagLag=function(dt)
+        if not flipOn then return end
+        diag.lagCount+=1
+        diag.maxFrame=math.max(diag.maxFrame,dt)
+        local now=tick()
+        if now-diag.lastLag>=0.5 then
+            diag.lastLag=now
+            event("幀間隔 "..num(dt).."s｜階段 "..stagePhase.."｜下降 "..tostring(Move.flipDepthActive==true))
+        end
+    end
+    FarmAPI.robotDiagMotion=function(root,vy,gy)
+        if not flipOn or not Move.flipDepthActive or descentReady then return end
+        local now,y=tick(),root.Position.Y
+        diag.minY=math.min(diag.minY or y,y)
+        if diag.prevY then diag.maxUp=math.max(diag.maxUp or 0,y-diag.prevY) end
+        diag.prevY=y
+        if now-diag.lastSample<0.15 then return end
+        diag.lastSample=now
+        local delta=diag.sampleY and y-diag.sampleY or 0
+        local elapsed=diag.sampleAt and now-diag.sampleAt or 0
+        diag.sampleY,diag.sampleAt=y,now
+        add(diag.rows,string.format("Y=%.3f dY=%+.3f 實測dY/s=%+.3f 指令Vy=%+.3f 實際Vy=%+.3f 地面Y=%s 目標Y=%s 暫停=%.2fs 穿透=%s 位置=%s",
+            y,delta,elapsed>0 and delta/elapsed or 0,vy,root.AssemblyLinearVelocity.Y,num(gy),num(Move.flipY),
+            math.max(0,(Move.flipHoldUntil or 0)-now),tostring(noclipUsers.flip==true),vec(root.Position)),300)
+    end
     deferFarm=function() return flipOn and (Move.robotSettling or (Move.flipDepthActive and not descentReady)) end
     local function clearDepth()
         descentBase,descentRoot,descentReady,descentDeadline=nil,nil,false,nil
@@ -1512,6 +1588,9 @@ do
         descentReady=false
         descentDeadline=tick()+math.max(5,descendAmount/math.max(descendSpeed,0.2)+8)
         targetInfo=string.format("啟動下降：%.2f 格｜目標 Y %.2f",descendAmount,Move.flipY)
+        diag.attempt+=1
+        diag.prevY=nil; diag.sampleY=nil; diag.sampleAt=nil; diag.minY=descentBase; diag.maxUp=0
+        event(string.format("開始下降 #%d｜起點Y %.3f｜目標Y %.3f｜設定速度 %.3f｜位置 %s",diag.attempt,descentBase,Move.flipY,descendSpeed,vec(root.Position)))
     end
     local function ser(v, d)
         d = d or 0
@@ -1559,6 +1638,8 @@ do
     end
 
     local function finish(title, msg)
+        event("停止："..tostring(title).."｜"..tostring(msg))
+        freeze(tostring(title).."｜"..tostring(msg))
         flipOn = false
         setNoclipUser("flip",false)
         clearTransit()
@@ -1595,6 +1676,7 @@ do
     local function beginRecovery(root)
         local oldBase=descentBase
         local wasLower=Move.flipDepthActive
+        event("重新入場｜位置 "..vec(root.Position).."｜之前起點Y "..num(oldBase).."｜下降中 "..tostring(wasLower==true))
         clearDepth()
         staged=false
         stageRoot=root
@@ -1620,6 +1702,7 @@ do
     end
 
     local function startSettle(root,hum)
+        event("傳送後開始等待｜位置 "..vec(root.Position))
         Move.stop(hum,root)
         Move.dropFly()
         Move.robotSettling=true
@@ -1676,6 +1759,7 @@ do
             end
         end
         local function completeEntry()
+            event("載入穩定完成｜位置 "..vec(root.Position).."｜等待 "..num(tick()-(settleAt or tick())).."s｜連續穩定 "..num(tick()-(settleSince or tick())).."s")
             Move.stop(hum,root)
             Move.robotTransit=false; Move.transitModule=false
             Move.robotSettling=false; restoreView()
@@ -1791,6 +1875,7 @@ do
         local currentY=root.Position.Y
         if descentLastY and currentY-descentLastY>0.45 and now>(Move.flipHoldUntil or 0) then
             descentBacktracks=descentBacktracks+1
+            event(string.format("偵測向上回拉 #%d｜前Y %.3f → 現Y %.3f｜差 %+.3f｜目標Y %.3f",descentBacktracks,descentLastY,currentY,currentY-descentLastY,goal))
             if descentBacktracks>=3 then
                 finish("下降不穩定","已偵測多次位置回拉，停止下降以免反覆卡住")
                 return false
@@ -1815,6 +1900,7 @@ do
         if left<=0.2 then
             descentReady=true
             Move.flipDepthReady=true
+            event("下降完成｜Y "..num(root.Position.Y).."｜目標Y "..num(goal))
             targetInfo=string.format("下降完成｜Y %.2f，開始翻機器人",root.Position.Y)
             return true
         end
@@ -1935,6 +2021,8 @@ do
             if canFlip() then
                 local ok, err = pcall(step)
                 if not ok then
+                    event("程式錯誤："..tostring(err))
+                    freeze("程式錯誤："..tostring(err))
                     warn("[卡依腳本] 自動翻機器人錯誤：" .. tostring(err))
                     task.wait(1)
                 end
@@ -1978,6 +2066,13 @@ do
                 end)
                 return
             end
+            if v and not flipOn then
+                diag={rows={},events={},start=tick(),lastSample=0,lastLag=0,lagCount=0,maxFrame=0,attempt=0}
+                event("啟動自動翻機器人")
+            elseif not v and flipOn then
+                event("使用者手動停止")
+                freeze("手動停止｜停止前狀態")
+            end
             flipOn = v
             if v and FarmAPI.releasePetal then FarmAPI.releasePetal() end
             setNoclipUser("flip",false)
@@ -1996,6 +2091,25 @@ do
         end,
     })
     FarmAPI.setFlip = function(v) tFlip:Set(v) end
+    AfkTab:CreateButton({Name="複製失敗原因／診斷紀錄",Callback=function()
+        local ok,current=pcall(report,flipOn and "運作中即時診斷" or "目前已停止")
+        local msg
+        if flipOn then
+            msg=ok and current or ("即時診斷錯誤："..tostring(current))
+            if lastFailure then msg=msg.."\n\n=== 上次停止紀錄 ===\n"..lastFailure end
+        else
+            msg=lastFailure or (ok and current or tostring(current))
+        end
+        if type(setclipboard)=="function" then
+            local copied=pcall(setclipboard,msg)
+            if copied then notify("診斷紀錄","已複製，直接貼給我即可",5); return end
+        end
+        if type(writefile)=="function" then
+            local saved=pcall(writefile,"KaiSakuraRobotDiagnostic.txt",msg)
+            if saved then notify("診斷紀錄","剪貼簿不可用，已存 KaiSakuraRobotDiagnostic.txt",8); return end
+        end
+        notify("診斷紀錄","執行器不支援複製或存檔，請截圖："..msg:sub(1,500),10)
+    end})
     -- 啟用狀態於所有子設定註冊後登記，以便跨服正確載入。
 
     AfkTab:CreateSection("傳送後穩定等待")
