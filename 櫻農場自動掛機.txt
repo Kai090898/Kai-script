@@ -1,4 +1,4 @@
--- 櫻 mini game｜農場自動掛機 Rejoin V3 + V7-R9 撿花與翻機器人｜獨立直線入場修正版（GitHub）
+-- 櫻 mini game｜農場自動掛機 Rejoin V4｜載入穩定、分區入場與防掉落（GitHub）
 -- 第一次執行會將本腳本寫入執行器本地檔案，之後每次遊戲內傳送會排隊重新執行。
 local source = [======[
 -- 櫻 mini game｜農場全自動掛機（獨立農場掛機版）
@@ -21,6 +21,8 @@ local enabled, seedName, alive = false, '玉米', true
 local status = '待命'
 local farmBusy=false
 local pauseFlowers=function() end
+local deferFarm=function() return false end
+local SettingsTab
 local function notify(title, msg, duration)
     pcall(function() UI:Notify({Title=title, Content=msg, Duration=duration or 4}) end)
 end
@@ -133,6 +135,7 @@ local function cycle()
 end
 local function runCycle()
     if farmBusy then return true,true end
+    if deferFarm() then return true,false end
     farmBusy=true
     local ok,result=pcall(function()
         pauseFlowers()
@@ -142,7 +145,7 @@ local function runCycle()
     farmBusy=false
     return ok,result
 end
-local Window=UI:CreateWindow({Name='櫻 mini game｜農場自動掛機（測試）',GuiName='KaiUI_SakuraFarmTest',FloatText='農',DisplayOrder=103,Theme='black'})
+local Window=UI:CreateWindow({Name='櫻 mini game｜獨立掛機 V4',GuiName='KaiUI_SakuraFarmTest',FloatText='農',DisplayOrder=103,Theme='black'})
 local Tab=Window:CreateTab('農場掛機')
 Tab:CreateSection('只要選植物，再開始掛機')
 local seedDrop=Tab:CreateDropdown({Name='種植植物',Options=SEEDS,CurrentOption={seedName},Callback=function(v)
@@ -192,9 +195,9 @@ local function restoreNoclip()
 end
 
 local noclipConn=RunService.Stepped:Connect(function()
-    if not alive or not noclipOn or farmBusy then
-        return
-    end
+    if not alive then return end
+    if FarmAPI.syncPetalGuard then FarmAPI.syncPetalGuard() end
+    if not noclipOn or farmBusy then return end
     local char = LocalPlayer.Character
     if not char then
         return
@@ -298,6 +301,11 @@ end
 -- 實際用的方式：模擬觸控找不到搖桿或不支援時，自動改用控制模組
 function Move.effective()
     if Move.users.flip and Move.robotRiseY then return "fly" end
+    if not Move.users.flip and Move.users.petal and Move.petalTransit then
+        local center=stickGeometry()
+        if Move.petalUseModule or not hasTouchApi or not center or UI:IsOverMenu(center.X,center.Y) then return "module" end
+        return "touch"
+    end
     if Move.users.flip and Move.robotTransit then
         local center=stickGeometry()
         if Move.transitModule or not hasTouchApi or not center or UI:IsOverMenu(center.X,center.Y) then return "module" end
@@ -347,6 +355,10 @@ end
 
 -- 朝 pos 的方向走（clamp = true 時不讓角色走出掛機區）
 function Move.to(hum, root, pos, clamp)
+    if clamp and Move.area then
+        local a=Move.area
+        pos=Vector3.new(math.clamp(pos.X,a.minX+5,a.maxX-5),pos.Y,math.clamp(pos.Z,a.minZ+5,a.maxZ-5))
+    end
     if Move.effective() == "moveto" then
         hum:MoveTo(pos)
         return
@@ -380,6 +392,7 @@ function Move.stop(hum, root)
     if Move.mode == "moveto" and hum and root then
         hum:MoveTo(root.Position)
     end
+    Move.vec=Vector3.zero
 end
 
 -- 放開搖桿（關閉腳本時用）
@@ -461,7 +474,9 @@ function Move.flyStep(d)
         vy=up>0.10 and math.min(5,up*3) or 0
     elseif Move.users.flip and Move.flipDepthActive and Move.flipY then
         local down=root.Position.Y-Move.flipY
-        vy=down>0.08 and -math.min(Move.flipDownSpeed or 2,down*3) or 0
+        local ramp=math.clamp((tick()-(Move.flipDepthStart or tick()))/2,0.15,1)
+        local cap=math.min((Move.flipDownSpeed or 2)*ramp,Move.flipSlowCap or math.huge)
+        vy=(not Move.flipHoldUntil or tick()>=Move.flipHoldUntil) and down>0.08 and -math.min(cap,down*3) or 0
     elseif gy then
         -- 地面高度做平滑，避免偵測到的地面忽高忽低，讓角色上下抖
         Move.gyF = Move.gyF and (Move.gyF + (gy - Move.gyF) * 0.15) or gy
@@ -473,15 +488,21 @@ function Move.flyStep(d)
     end
     local hv = Vector3.zero
     if d then
-        hv = d * math.min(Move.flySpeed, math.max(Move.dist, 1) * 6)
+        local speed=math.min(Move.flySpeed,math.max(Move.dist,1)*6)
+        if Move.users.petal and not Move.users.flip and not Move.petalTransit and FarmAPI.petalEdgeDistance then
+            speed=math.min(speed,math.max(3,FarmAPI.petalEdgeDistance(root.Position)*2))
+        end
+        hv=d*speed
     end
     Move.bv.Velocity = Vector3.new(hv.X, vy, hv.Z)
 end
 
-local moveConn=RunService.Heartbeat:Connect(function()
-    if not alive or farmBusy or farmOpen() then
+local lastBadFrame=tick()
+local moveConn=RunService.Heartbeat:Connect(function(dt)
+    if dt>0.12 then lastBadFrame=tick() end
+    if not alive or farmBusy or farmOpen() or (Move.users.flip and Move.robotSettling) then
         Move.dir=nil
-        if alive and Move.users.flip and Move.effective()=="fly" and Move.bv and Move.bv.Parent==getRoot() then
+        if alive and Move.users.flip and not Move.robotSettling and Move.effective()=="fly" and Move.bv and Move.bv.Parent==getRoot() then
             Move.bv.Velocity=Vector3.zero
         else Move.dropFly() end
         if Move.touching then sendTouch(2,Move.lx,Move.ly); Move.touching=false end
@@ -489,6 +510,27 @@ local moveConn=RunService.Heartbeat:Connect(function()
     end
     local d = Move.dir
     local mode = Move.effective()
+    -- Logical boundary guard is independent of character collision state.
+    if Move.users.petal and not Move.users.flip and not Move.petalTransit and Move.area then
+        local root=getRoot()
+        if root then
+            local a,pos=Move.area,root.Position
+            local vel=root.AssemblyLinearVelocity
+            local projected=pos+flat(vel)*0.25
+            local left=math.min(pos.X-a.minX,a.maxX-pos.X,pos.Z-a.minZ,a.maxZ-pos.Z)
+            if d then
+                local x,z=d.X,d.Z
+                if (math.min(pos.X,projected.X)<=a.minX+3 and x<0) or (math.max(pos.X,projected.X)>=a.maxX-3 and x>0) then x=0 end
+                if (math.min(pos.Z,projected.Z)<=a.minZ+3 and z<0) or (math.max(pos.Z,projected.Z)>=a.maxZ-3 and z>0) then z=0 end
+                local v=Vector3.new(x,0,z)
+                d=v.Magnitude>0.05 and v or nil
+                if not d then Move.vec=Vector3.zero end
+            elseif mode=="moveto" and left<=3 then
+                local hum=getHumanoid()
+                if hum then hum:MoveTo(pos) end
+            end
+        end
+    end
 
     -- 不用觸控了（停止、或換了方式）就放開手指
     if Move.touching and not (d and mode == "touch") then
@@ -502,6 +544,7 @@ local moveConn=RunService.Heartbeat:Connect(function()
         Move.dropFly()
     end
     if not d or mode == "moveto" then
+        Move.vec=Vector3.zero
         return
     end
 
@@ -514,6 +557,12 @@ local moveConn=RunService.Heartbeat:Connect(function()
     if look.Magnitude > 0.01 then look = look.Unit end
     if right.Magnitude > 0.01 then right = right.Unit end
     local sx, sy = d:Dot(right), d:Dot(look)
+    local scale=1
+    if Move.users.petal and not Move.users.flip and not Move.petalTransit and FarmAPI.petalEdgeDistance then
+        local root=getRoot()
+        if root then scale=math.clamp(FarmAPI.petalEdgeDistance(root.Position)/10,0.3,1) end
+    end
+    sx,sy=sx*scale,sy*scale
     Move.vec = Vector3.new(sx, 0, -sy)
 
     if mode == "touch" then
@@ -564,7 +613,7 @@ local function saveConfig(quiet)
         writefile(CONFIG_FILE, HttpService:JSONEncode(data))
     end)
     if ok then
-        if not quiet then notify("已儲存", "農場撿花設定已存檔") end
+        if not quiet then notify("已儲存", "撿花與翻機器人設定已存檔") end
     else
         notify("儲存失敗", tostring(err))
     end
@@ -709,6 +758,11 @@ AfkTab:CreateSection("掛機")
 do
     local petalOn = false
     local function canCollect() return alive and petalOn and not farmBusy and not farmOpen() and not Move.users.flip end
+    local autoNoclipOn=true
+    local enteredRoot=nil
+    local entering=true
+    local entryTarget=nil
+    local petalStatus="待命"
     local petalRange = 120
     local goHomeOn = true                            -- 撿完花走回掛機點
     local homePos = Vector3.new(652, 4, -598)        -- 掛機區的重生點
@@ -722,9 +776,17 @@ do
     Move.area, Move.pad = AREA, EDGE_PAD
 
     -- 位置是否在掛機區內（超出去的花不撿）
-    local function inArea(pos)
-        return pos.X >= AREA.minX + 1 and pos.X <= AREA.maxX - 1
-            and pos.Z >= AREA.minZ + 1 and pos.Z <= AREA.maxZ - 1
+    local function edgeDistance(pos)
+        return math.min(pos.X-AREA.minX,AREA.maxX-pos.X,pos.Z-AREA.minZ,AREA.maxZ-pos.Z)
+    end
+    FarmAPI.petalEdgeDistance=edgeDistance
+    local function inArea(pos) return edgeDistance(pos)>=5 end
+    local function clampInside(pos,pad)
+        return Vector3.new(math.clamp(pos.X,AREA.minX+pad,AREA.maxX-pad),pos.Y,math.clamp(pos.Z,AREA.minZ+pad,AREA.maxZ-pad))
+    end
+    local function canChase()
+        local root=getRoot()
+        return canCollect() and root and root==enteredRoot and not entering and edgeDistance(root.Position)>=0
     end
 
     -- 四面牆（只在你自己的畫面裡存在，用來擋住不要掉出去）
@@ -738,6 +800,7 @@ do
     end
 
     local function buildWalls()
+        if wallFolder and wallFolder.Parent then return end
         clearWalls()
         wallFolder = Instance.new("Folder")
         wallFolder.Name = "KaiWalls"
@@ -787,7 +850,13 @@ do
             homePos = z.home  -- 草地區、木板區的掛機點自動換成預設的
             onHomeChanged()
         end
-        if canCollect() then buildWalls() end
+        -- Region switch must first release the previous enclosure.
+        clearWalls()
+        entering=true; enteredRoot=nil; entryTarget=nil
+        Move.petalTransit=true; Move.petalUseModule=false
+        setNoclipUser("petal",false)
+        if not Move.users.flip then Move.stop(getHumanoid(),getRoot()) end
+        saveConfig(true)
     end
 
     -- ===== 避開傳送陣 =====
@@ -998,7 +1067,7 @@ do
         local t0 = tick()
         local lastPos, lastCheck = root.Position, tick()
         local reachedAt = nil
-        while canCollect() and petal.Parent and tick() - t0 < 12 and hum.Health > 0 do
+        while canChase() and root==getRoot() and petal.Parent and tick() - t0 < 12 and hum.Health > 0 do
             local land, h = landingPoint(petal)
 
             -- 落地點如果在傳送陣範圍內就放棄這朵
@@ -1031,7 +1100,7 @@ do
             end
             task.wait(0.1)
         end
-        if canCollect() and petal.Parent then
+        if canChase() and petal.Parent then
             skipUntil[petal] = tick() + 5  -- 沒撿掉的花，5 秒內不再追
         end
     end
@@ -1040,8 +1109,9 @@ do
     local function walkHome(hum, root)
         local t0 = tick()
         local lastPos, lastCheck = root.Position, tick()
-        while canCollect() and goHomeOn and hum.Health > 0 and tick() - t0 < 30 do
-            local off = homePos - root.Position
+        while canChase() and root==getRoot() and goHomeOn and hum.Health > 0 and tick() - t0 < 30 do
+            local destination=clampInside(homePos,7)
+            local off = destination - root.Position
             local flat = Vector3.new(off.X, 0, off.Z).Magnitude
             if flat < 3 then
                 break
@@ -1050,8 +1120,8 @@ do
                 return
             end
 
-            local wp = detour(root.Position, homePos)
-            Move.to(hum, root, wp or homePos, true)
+            local wp = detour(root.Position, destination)
+            Move.to(hum, root, wp or destination, true)
 
             if tick() - lastCheck > 0.7 then
                 if (root.Position - lastPos).Magnitude < 1 then
@@ -1063,24 +1133,89 @@ do
         end
     end
 
-    local autoNoclipOn = true
+    -- The wall must not exist until the character reaches the selected region.
+    -- Noclip is suppressed near the perimeter even when its toggle remains enabled.
+    FarmAPI.syncPetalGuard=function()
+        local root=getRoot()
+        if not canCollect() or not root then
+            clearWalls()
+            setNoclipUser("petal",false)
+            return
+        end
+        if root~=enteredRoot or edgeDistance(root.Position)<0 then
+            if root~=enteredRoot or not entering then
+                entryTarget=nil; Move.petalUseModule=false
+            end
+            enteredRoot=root; entering=true; Move.petalTransit=true
+        end
+        if entering then
+            clearWalls()
+            setNoclipUser("petal",false)
+            return
+        end
+        buildWalls()
+        local speed=flat(root.AssemblyLinearVelocity).Magnitude
+        local buffer=math.max(12,5+speed*0.35)
+        setNoclipUser("petal",autoNoclipOn and Move.mode~="fly" and edgeDistance(root.Position)>buffer)
+    end
+    FarmAPI.releasePetal=function()
+        clearWalls()
+        setNoclipUser("petal",false)
+        Move.petalTransit=false
+    end
+    local entryLast,entryCheck=nil,0
+    local function enterRegion(hum,root)
+        if root~=enteredRoot then
+            enteredRoot=root; entering=true; entryTarget=nil; Move.petalUseModule=false
+        end
+        if not entering then return true end
+        Move.petalTransit=true
+        clearWalls()
+        setNoclipUser("petal",false)
+        if edgeDistance(root.Position)>=7 then
+            entering=false; entryTarget=nil; entryLast=nil
+            Move.petalTransit=false; Move.petalUseModule=false
+            Move.stop(hum,root)
+            FarmAPI.syncPetalGuard()
+            petalStatus="已進入"..zoneName.."，防掉落已啟用"
+            return true
+        end
+        if not entryTarget then
+            -- Fixed interior destination, rather than clamping the route at the outside wall.
+            entryTarget=clampInside(homePos,12)
+            entryLast=root.Position; entryCheck=tick()
+        end
+        local wp=detour(root.Position,entryTarget)
+        Move.to(hum,root,wp or entryTarget,false)
+        petalStatus=string.format("前往%s｜剩 %.1f 格（尚未建牆）",zoneName,flat(entryTarget-root.Position).Magnitude)
+        if tick()-entryCheck>=2 then
+            if entryLast and flat(root.Position-entryLast).Magnitude<0.5 then
+                Move.petalUseModule=true
+                hum.Jump=true
+            end
+            entryLast=root.Position; entryCheck=tick()
+        end
+        return false
+    end
     task.spawn(function()
         local wasOn = false
         while alive do
             local collecting=canCollect()
             Move.setUser("petal",collecting)
-            setNoclipUser("petal",collecting and autoNoclipOn and Move.mode~="fly")
+            FarmAPI.syncPetalGuard()
             if collecting then
-                if not wasOn then buildWalls() end
                 wasOn = true
                 local root = getRoot()
                 local hum = getHumanoid()
-                if root and hum and hum.Health > 0 and not hum.Sit then
+                if root and hum and hum.Health > 0 and not hum.Sit and not enterRegion(hum,root) then
+                    task.wait(0.15)
+                elseif root and hum and hum.Health > 0 and not hum.Sit then
+                    petalStatus="在"..zoneName.."撿花｜防掉落啟用"
                     local petal = nearestPetal(root)
                     if petal then
                         pcall(walkTo, hum, root, petal)
                     elseif goHomeOn then
-                        local off = homePos - root.Position
+                        local off = clampInside(homePos,7) - root.Position
                         if Vector3.new(off.X, 0, off.Z).Magnitude >= 3 then
                             pcall(walkHome, hum, root)
                         else
@@ -1097,10 +1232,11 @@ do
                 end
                 task.wait()
             else
+                petalStatus=petalOn and "暫停（農場或翻機器人優先）" or "待命"
                 if wasOn then
                     wasOn = false
                     local root, hum = getRoot(), getHumanoid()
-                    clearWalls()
+                    FarmAPI.releasePetal()
                     if root and hum and not Move.users.flip then
                         Move.stop(hum, root)
                     end
@@ -1132,19 +1268,27 @@ do
             petalOn = v
             Move.setUser("petal", v)
             if v and canCollect() then
-                buildWalls()
+                entering=true; enteredRoot=nil; entryTarget=nil
+                Move.petalTransit=true; Move.petalUseModule=false
+                clearWalls()
+                setNoclipUser("petal",false)
                 Move.check()
             else
-                clearWalls()
-                if not Move.users.flip then Move.stop(getHumanoid(), getRoot()) end
+                FarmAPI.releasePetal()
+                if not Move.users.flip then Move.stop(getHumanoid(),getRoot()) end
             end
-            -- 啟動時自動開穿透，讓角色能直接穿過物件走過去；關閉時只還原自己開的那次
-            setNoclipUser("petal",v and autoNoclipOn and Move.mode~="fly" and not Move.users.flip)
             saveConfig(true)
         end,
     })
     FarmAPI.setPetal = function(v) tPetal:Set(v) end
     regToggle("petalEnabled", tPetal, function() return petalOn end)
+    local petalStatusBtn=AfkTab:CreateButton({Name="撿花狀態：待命",Callback=function() notify("撿花狀態",petalStatus,5) end})
+    task.spawn(function()
+        while alive do
+            pcall(function() petalStatusBtn:SetName("撿花狀態："..petalStatus) end)
+            task.wait(0.5)
+        end
+    end)
     -- 啟用狀態獨立儲存，可跨服續掛
 
     local tAutoNoclip = AfkTab:CreateToggle({
@@ -1152,7 +1296,8 @@ do
         CurrentValue = true,
         Callback = function(v)
             autoNoclipOn = v
-            setNoclipUser("petal",canCollect() and v and Move.mode~="fly")
+            FarmAPI.syncPetalGuard()
+            saveConfig(true)
         end,
     })
     regToggle("autoNoclip", tAutoNoclip, function() return autoNoclipOn end)
@@ -1210,7 +1355,9 @@ do
         Callback = function(text)
             local v = parseHome(text)
             if v then
-                homePos = v
+                homePos = clampInside(v,7)
+                entryTarget=nil
+                saveConfig(true)
                 notify("已設定掛機點", "(" .. homeText() .. ")")
             else
                 notify("輸入錯誤", "請輸入三個數字，例如 652, 4, -598")
@@ -1228,7 +1375,7 @@ do
     regText("petalHome", iHome, homeText, function(v)
         local pv = parseHome(v)
         if pv then
-            homePos = pv
+            homePos = clampInside(pv,7)
         end
     end)
 
@@ -1237,7 +1384,9 @@ do
         Callback = function()
             local root = getRoot()
             if root then
-                homePos = root.Position
+                homePos = clampInside(root.Position,7)
+                entryTarget=nil
+                saveConfig(true)
                 notify("已設定掛機點", "(" .. homeText() .. ")")
                 pcall(function() iHome:Set(homeText()) end)
             else
@@ -1248,12 +1397,9 @@ do
 end
 
 
-AfkTab:CreateSection("跨服撿花設定")
-AfkTab:CreateButton({Name="儲存撿花設定",Callback=function() saveConfig() end})
-AfkTab:CreateButton({Name="載入撿花設定",Callback=function() loadingFlowerConfig=true; loadConfig(false); loadingFlowerConfig=false end})
 -- ========== 自動翻機器人 ==========
 local AfkTab = Window:CreateTab("自動翻機器人")
-AfkTab:CreateSection("翻機器人")
+AfkTab:CreateSection("01｜翻機器人")
 
 do
     local flipOn = false
@@ -1273,6 +1419,32 @@ do
     local staged=false
     local stageRoot=nil
     local stageDeadline=nil
+    local settleSeconds=7
+    local stableSeconds=2.5
+    local settleAt,settleSince,settlePos,settleRoot=nil,nil,nil,nil
+    local zoomCamera,zoomOriginal,zoomApplied=nil,nil,nil
+    local function restoreView()
+        if zoomCamera and zoomOriginal then
+            pcall(function()
+                if math.abs(zoomCamera.FieldOfView-(zoomApplied or 0))<0.2 then
+                    zoomCamera.FieldOfView=zoomOriginal
+                end
+            end)
+        end
+        zoomCamera,zoomOriginal,zoomApplied=nil,nil,nil
+    end
+    local function widenView()
+        local camera=workspace.CurrentCamera
+        if camera~=zoomCamera then
+            restoreView()
+            if camera then
+                zoomCamera=camera
+                zoomOriginal=camera.FieldOfView
+                zoomApplied=math.min(100,zoomOriginal+8)
+                camera.FieldOfView=zoomApplied
+            end
+        end
+    end
     local autoRise=true
     local stagePhase="idle"
     local stageLastPos,stageLastCheck=nil,0
@@ -1286,6 +1458,9 @@ do
     local function canFlip() return alive and flipOn and not farmBusy and not farmOpen() end
     local function clearTransit()
         Move.robotTransit=false
+        Move.robotSettling=false
+        restoreView()
+        settleAt,settleSince,settlePos,settleRoot=nil,nil,nil,nil
         Move.robotRiseY=nil
         Move.transitModule=false
         staged=false; stageRoot=nil; stageDeadline=nil
@@ -1294,9 +1469,13 @@ do
         stageEntryPos=nil; entryDirection=nil; entryTarget=nil; entrySince=nil; entrySample=nil
     end
     local descentBase, descentRoot, descentReady, descentDeadline = nil,nil,false,nil
+    local descentLastY,descentBacktracks=nil,0
+    deferFarm=function() return flipOn and (Move.robotSettling or (Move.flipDepthActive and not descentReady)) end
     local function clearDepth()
         descentBase,descentRoot,descentReady,descentDeadline=nil,nil,false,nil
         Move.flipY=nil; Move.flipDepthActive=false
+        Move.flipDepthStart=nil; Move.flipHoldUntil=nil; Move.flipSlowCap=nil
+        descentLastY=nil; descentBacktracks=0
     end
     local function beginDepth(root)
         if not root or not descendOn then return end
@@ -1305,7 +1484,9 @@ do
         Move.dir=nil
         Move.flipY=descentBase-descendAmount
         Move.flipDownSpeed=descendSpeed
+        Move.flipDepthStart=tick()
         Move.flipDepthActive=true
+        descentLastY=root.Position.Y; descentBacktracks=0
         descentReady=false
         descentDeadline=tick()+math.max(5,descendAmount/math.max(descendSpeed,0.2)+8)
         targetInfo=string.format("啟動下降：%.2f 格｜目標 Y %.2f",descendAmount,Move.flipY)
@@ -1359,6 +1540,7 @@ do
         flipOn = false
         setNoclipUser("flip",false)
         clearTransit()
+        clearDepth()
         Move.stop(getHumanoid(), getRoot())
         pcall(function() tFlip:Set(false) end)
         notify(title, msg, 10)
@@ -1415,15 +1597,27 @@ do
         end
     end
 
+    local function startSettle(root,hum)
+        Move.stop(hum,root)
+        Move.dropFly()
+        Move.robotSettling=true
+        setNoclipUser("flip",false)
+        setNoclipUser("petal",false)
+        stagePhase="loading"
+        settleAt=tick(); settleSince=nil; settlePos=root.Position; settleRoot=root
+        stageDeadline=tick()+math.max(45,settleSeconds+stableSeconds+15)
+        widenView()
+        targetInfo="進入機器人區，暫停移動與下降，等待畫面穩定"
+    end
     local function stageIfFar(root,hum,robot)
         if stageRoot~=root then clearTransit(); clearDepth(); stageRoot=root end
         if staged then return true end
         if stagePhase=="idle" then
             if robot and (robot.Position-root.Position).Magnitude<=farRange and math.abs(robot.Position.Y-root.Position.Y)<=12 then
-                staged=true; missingSince=nil
-                return true
+                startSettle(root,hum)
+            else
+                beginRecovery(root)
             end
-            beginRecovery(root)
         end
         if tick()>=stageDeadline then
             finish("集合點未到達","回升或走路逾時，已停止翻機器人")
@@ -1458,6 +1652,8 @@ do
         local function completeEntry()
             Move.stop(hum,root)
             Move.robotTransit=false; Move.transitModule=false
+            Move.robotSettling=false; restoreView()
+            settleAt,settleSince,settlePos,settleRoot=nil,nil,nil,nil
             staged=true; stagePhase="idle"; missingSince=nil
             stageEntryPos=nil; entryTarget=nil; entrySince=nil; entrySample=nil; entryDirection=nil
             setNoclipUser("flip",flipNoclip)
@@ -1472,8 +1668,7 @@ do
         entrySample=root.Position
         local jumped=stageEntryPos and previous and ((root.Position-previous).Magnitude>10 or math.abs(root.Position.Y-stageEntryPos.Y)>5)
         if jumped and stagePhase~="loading" then
-            Move.stop(hum,root)
-            stagePhase="loading"; entrySince=tick()
+            startSettle(root,hum)
         end
         if stagePhase=="walk" then
             local off=flat(stagePos-root.Position)
@@ -1515,12 +1710,19 @@ do
         end
         if stagePhase=="loading" then
             Move.stop(hum,root)
+            Move.robotSettling=true
+            widenView()
+            local now=tick()
+            if settleRoot~=root then startSettle(root,hum); return false end
             local closeRobot=robot and (robot.Position-root.Position).Magnitude<=farRange and math.abs(robot.Position.Y-root.Position.Y)<=12
-            if closeRobot then return completeEntry() end
-            targetInfo="已偵測位置改變，等待機器人載入"
-            if tick()-entrySince>15 then
-                finish("未找到機器人","傳送後等待載入逾時，已停止")
-            end
+            local still=settlePos and (root.Position-settlePos).Magnitude<=0.35 and root.AssemblyLinearVelocity.Magnitude<=1.5
+            settlePos=root.Position
+            local good=closeRobot and still and now-lastBadFrame>=0.3
+            if good then settleSince=settleSince or now else settleSince=nil end
+            local age=now-(settleAt or now)
+            local stable=settleSince and now-settleSince or 0
+            targetInfo=string.format("載入穩定中｜%.1f/%.1fs｜穩定 %.1f/%.1fs",age,settleSeconds,stable,stableSeconds)
+            if age>=settleSeconds and stable>=stableSeconds then return completeEntry() end
             return false
         end
         return false
@@ -1559,7 +1761,25 @@ do
         if descentReady then return true end
         Move.stop(hum,root)
         local goal=Move.flipY
-        local left=math.max(0,root.Position.Y-goal)
+        local now=tick()
+        local currentY=root.Position.Y
+        if descentLastY and currentY-descentLastY>0.45 and now>(Move.flipHoldUntil or 0) then
+            descentBacktracks=descentBacktracks+1
+            if descentBacktracks>=3 then
+                finish("下降不穩定","已偵測多次位置回拉，停止下降以免反覆卡住")
+                return false
+            end
+            Move.flipHoldUntil=now+3
+            Move.flipSlowCap=math.min(descendSpeed,0.5)
+            Move.flipDepthStart=now+3
+            descentDeadline=descentDeadline+8
+        end
+        descentLastY=currentY
+        if now<(Move.flipHoldUntil or 0) then
+            targetInfo="偵測位置回拉，暫停下降，等待重新穩定"
+            return false
+        end
+        local left=math.max(0,currentY-goal)
         targetInfo=string.format("啟動下降中 %.2f 格｜目標 Y %.2f",left,goal)
         if left<=0.2 then
             descentReady=true
@@ -1691,6 +1911,7 @@ do
                 end
                 task.wait(0.1)
             else
+                if Move.robotSettling then settleSince=nil; settlePos=nil end
                 if flipOn and descentDeadline and not descentReady then descentDeadline=descentDeadline+0.3 end
                 if flipOn and stageDeadline and not staged then stageDeadline=stageDeadline+0.3 end
                 task.wait(0.3)
@@ -1729,6 +1950,7 @@ do
                 return
             end
             flipOn = v
+            if v and FarmAPI.releasePetal then FarmAPI.releasePetal() end
             setNoclipUser("flip",false)
             clearTransit()
             clearDepth()
@@ -1747,7 +1969,18 @@ do
     FarmAPI.setFlip = function(v) tFlip:Set(v) end
     -- 啟用狀態於所有子設定註冊後登記，以便跨服正確載入。
 
-    AfkTab:CreateSection("翻機器人專用穿透、飄行與啟動下降")
+    AfkTab:CreateSection("02｜傳送後穩定等待")
+    local iSettle=AfkTab:CreateInput({Name="傳送後最少等待（秒）",PlaceholderText="預設 7；3~30",Callback=function(t)
+        local n=tonumber(t)
+        if n and n>=3 and n<=30 then settleSeconds=n; saveConfig(true) else notify("輸入錯誤","請輸入 3~30") end
+    end})
+    regNumber("robotSettleSeconds",iSettle,function() return settleSeconds end,function(v) settleSeconds=math.clamp(v,3,30) end)
+    local iStable=AfkTab:CreateInput({Name="連續穩定時間（秒）",PlaceholderText="預設 2.5；1~10",Callback=function(t)
+        local n=tonumber(t)
+        if n and n>=1 and n<=10 then stableSeconds=n; saveConfig(true) else notify("輸入錯誤","請輸入 1~10") end
+    end})
+    regNumber("robotStableSeconds",iStable,function() return stableSeconds end,function(v) stableSeconds=math.clamp(v,1,10) end)
+    AfkTab:CreateSection("03｜穿透、飄行與下降")
     local tRise=AfkTab:CreateToggle({Name="找不到機器人時自動浮上來",CurrentValue=true,Callback=function(v) autoRise=v end})
     regToggle("robotAutoRise",tRise,function() return autoRise end)
     local tFlipNoclip=AfkTab:CreateToggle({Name="翻機器人時自動穿透",CurrentValue=true,Callback=function(v)
@@ -1762,7 +1995,7 @@ do
     regToggle("robotFly",tFlipFly,function() return flipFly end)
     local tDescend=AfkTab:CreateToggle({Name="啟動自動翻時慢慢下降",CurrentValue=false,Callback=function(v)
         descendOn=v; clearDepth()
-        if v and flipOn and staged then
+        if v and flipOn and staged and not Move.robotSettling then
             Move.stop(getHumanoid(),getRoot())
             if canFlip() then beginDepth(getRoot()) end
         elseif not v and not flipFly then Move.dropFly() end
@@ -1784,7 +2017,7 @@ do
         if n and n>=10 and n<=500 then farRange=n else notify("輸入錯誤","請輸入 10~500") end
     end})
     regNumber("robotFarRange",iFar,function() return farRange end,function(v) farRange=math.clamp(v,10,500) end)
-    AfkTab:CreateSection("集合點：652.1, 3.2, -552.7")
+    AfkTab:CreateSection("04｜集合點與翻獎參數｜652.1, 3.2, -552.7")
     local iFlipDelay = AfkTab:CreateInput({
         Name = "翻機器人間隔（秒）",
         PlaceholderText = "預設 7.2（遊戲冷卻 7 秒）",
@@ -1820,7 +2053,6 @@ do
     end)
 
     regToggle("robotEnabled",tFlip,function() return flipOn end)
-    AfkTab:CreateButton({Name="儲存掛機設定",Callback=function() saveConfig() end})
     UI:OnClose(function()
         flipOn = false
         clearTransit()
@@ -1834,6 +2066,14 @@ do
 end
 
 
+SettingsTab=Window:CreateTab("設定")
+SettingsTab:CreateSection("01｜掛機設定檔")
+SettingsTab:CreateButton({Name="儲存全部掛機設定",Callback=function() saveSettings(); saveConfig() end})
+SettingsTab:CreateButton({Name="載入撿花與翻機器人設定",Callback=function()
+    loadingFlowerConfig=true; loadConfig(false); loadingFlowerConfig=false
+end})
+SettingsTab:CreateButton({Name="刪除撿花與翻機器人存檔（連按兩次）",Callback=deleteConfig})
+SettingsTab:CreateSection("02｜跨服續掛")
 loadingFlowerConfig=true
 loadConfig(true)
 loadingFlowerConfig=false
@@ -1863,7 +2103,7 @@ local function queueForTeleport()
     return ok, ok and '已排入下次傳送自動重載' or tostring(err)
 end
 local supported, queueMessage = queueForTeleport()
-Tab:CreateButton({Name='跨服自動載入狀態',Callback=function()
+SettingsTab:CreateButton({Name='跨服自動載入狀態',Callback=function()
     notify('傳送續掛',queueMessage,8)
 end})
 task.spawn(function()
@@ -1885,7 +2125,7 @@ task.spawn(function()
 end)
 UI:OnClose(function() alive=false end)
 env.KaiSakuraFarmTest={alive=function() return alive end,show=function() UI:SetVisibility(true) end}
-notify('櫻農場掛機','已載入；農場固定 20 秒檢查，撿花與翻機器人獨立開關',6)
+notify('櫻農場掛機','已載入；三功能獨立｜分區入場、防掉落、傳送穩定等待',6)
 
 ]======]
 local path = 'KaiScript_SakuraFarmAFK_Rejoin_V3.lua'
