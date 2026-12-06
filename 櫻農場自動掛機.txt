@@ -360,7 +360,8 @@ end
 function Move.to(hum, root, pos, clamp)
     if clamp and Move.area then
         local a=Move.area
-        pos=Vector3.new(math.clamp(pos.X,a.minX+5,a.maxX-5),pos.Y,math.clamp(pos.Z,a.minZ+5,a.maxZ-5))
+        -- Keep the destination inside the original flower collection bounds.
+        pos=Vector3.new(math.clamp(pos.X,a.minX+1,a.maxX-1),pos.Y,math.clamp(pos.Z,a.minZ+1,a.maxZ-1))
     end
     if Move.effective() == "moveto" then
         Move.dir=nil
@@ -495,11 +496,7 @@ function Move.flyStep(d)
     end
     local hv = Vector3.zero
     if d then
-        local speed=math.min(Move.flySpeed,math.max(Move.dist,1)*6)
-        if Move.users.petal and not Move.users.flip and not Move.petalTransit and FarmAPI.petalEdgeDistance then
-            speed=math.min(speed,math.max(3,FarmAPI.petalEdgeDistance(root.Position)*2))
-        end
-        hv=d*speed
+        hv=d*math.min(Move.flySpeed,math.max(Move.dist,1)*6)
     end
     Move.bv.Velocity = Vector3.new(hv.X, vy, hv.Z)
     if Move.users.flip and FarmAPI.robotDiagMotion then FarmAPI.robotDiagMotion(root,vy,gy) end
@@ -526,28 +523,6 @@ local moveConn=RunService.Heartbeat:Connect(function(dt)
     end
     local d = Move.dir
     local mode = Move.effective()
-    -- Logical boundary guard is independent of character collision state.
-    if Move.users.petal and not Move.users.flip and not Move.petalTransit and Move.area then
-        local root=getRoot()
-        if root then
-            local a,pos=Move.area,root.Position
-            local vel=root.AssemblyLinearVelocity
-            local projected=pos+flat(vel)*0.25
-            local left=math.min(pos.X-a.minX,a.maxX-pos.X,pos.Z-a.minZ,a.maxZ-pos.Z)
-            if d then
-                local x,z=d.X,d.Z
-                if (math.min(pos.X,projected.X)<=a.minX+3 and x<0) or (math.max(pos.X,projected.X)>=a.maxX-3 and x>0) then x=0 end
-                if (math.min(pos.Z,projected.Z)<=a.minZ+3 and z<0) or (math.max(pos.Z,projected.Z)>=a.maxZ-3 and z>0) then z=0 end
-                local v=Vector3.new(x,0,z)
-                d=v.Magnitude>0.05 and v or nil
-                if not d then Move.vec=Vector3.zero end
-            elseif mode=="moveto" and left<=3 then
-                local hum=getHumanoid()
-                if hum then hum:MoveTo(pos) end
-            end
-        end
-    end
-
     -- 不用觸控了（停止、或換了方式）就放開手指
     if Move.touching and not (d and mode == "touch") then
         sendTouch(2, Move.lx, Move.ly)
@@ -573,12 +548,6 @@ local moveConn=RunService.Heartbeat:Connect(function(dt)
     if look.Magnitude > 0.01 then look = look.Unit end
     if right.Magnitude > 0.01 then right = right.Unit end
     local sx, sy = d:Dot(right), d:Dot(look)
-    local scale=1
-    if Move.users.petal and not Move.users.flip and not Move.petalTransit and FarmAPI.petalEdgeDistance then
-        local root=getRoot()
-        if root then scale=math.clamp(FarmAPI.petalEdgeDistance(root.Position)/10,0.3,1) end
-    end
-    sx,sy=sx*scale,sy*scale
     Move.vec = Vector3.new(sx, 0, -sy)
 
     if mode == "touch" then
@@ -740,8 +709,8 @@ do
     local function edgeDistance(pos)
         return math.min(pos.X-AREA.minX,AREA.maxX-pos.X,pos.Z-AREA.minZ,AREA.maxZ-pos.Z)
     end
-    FarmAPI.petalEdgeDistance=edgeDistance
-    local function inArea(pos) return edgeDistance(pos)>=5 end
+    -- Restore the original 1-stud margin for flower eligibility.
+    local function inArea(pos) return edgeDistance(pos)>=1 end
     local function clampInside(pos,pad)
         return Vector3.new(math.clamp(pos.X,AREA.minX+pad,AREA.maxX-pad),pos.Y,math.clamp(pos.Z,AREA.minZ+pad,AREA.maxZ-pad))
     end
@@ -1115,9 +1084,9 @@ do
             return
         end
         buildWalls()
-        local speed=flat(root.AssemblyLinearVelocity).Magnitude
-        local buffer=math.max(12,5+speed*0.35)
-        setNoclipUser("petal",autoNoclipOn and Move.mode~="fly" and edgeDistance(root.Position)>buffer)
+        -- No wall-distance condition: keep the selected petal noclip enabled
+        -- throughout normal walking collection. Entry and robot/farm pauses are unchanged.
+        setNoclipUser("petal",autoNoclipOn and Move.mode~="fly")
     end
     FarmAPI.releasePetal=function()
         clearWalls()
