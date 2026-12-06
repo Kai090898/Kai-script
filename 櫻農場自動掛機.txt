@@ -302,6 +302,9 @@ end
 function Move.effective()
     if Move.users.flip and Move.robotRiseY then return "fly" end
     if not Move.users.flip and Move.users.petal and Move.petalTransit then
+        -- Respect the selected direct-walk mode during region entry.
+        if Move.mode=="moveto" then return "moveto" end
+        if Move.mode=="module" then return "module" end
         local center=stickGeometry()
         if Move.petalUseModule or not hasTouchApi or not center or UI:IsOverMenu(center.X,center.Y) then return "module" end
         return "touch"
@@ -360,6 +363,8 @@ function Move.to(hum, root, pos, clamp)
         pos=Vector3.new(math.clamp(pos.X,a.minX+5,a.maxX-5),pos.Y,math.clamp(pos.Z,a.minZ+5,a.maxZ-5))
     end
     if Move.effective() == "moveto" then
+        Move.dir=nil
+        Move.vec=Vector3.zero
         hum:MoveTo(pos)
         return
     end
@@ -1096,10 +1101,9 @@ do
             setNoclipUser("petal",false)
             return
         end
-        if root~=enteredRoot or edgeDistance(root.Position)<0 then
-            if root~=enteredRoot or not entering then
-                entryTarget=nil; Move.petalUseModule=false
-            end
+        -- Reset movement once per new character or exit, never every physics frame.
+        if root~=enteredRoot or (not entering and edgeDistance(root.Position)<0) then
+            entryTarget=nil; Move.petalUseModule=false
             enteredRoot=root; entering=true; Move.petalTransit=true
             Move.stop(getHumanoid(),root)
         end
@@ -1142,10 +1146,11 @@ do
         end
         local wp=detour(root.Position,entryTarget)
         Move.to(hum,root,wp or entryTarget,false)
-        petalStatus=string.format("前往%s｜剩 %.1f 格（尚未建牆）",zoneName,flat(entryTarget-root.Position).Magnitude)
+        local method=Move.effective()=="moveto" and "直接走" or "搖桿"
+        petalStatus=string.format("%s前往%s｜剩 %.1f 格（尚未建牆）",method,zoneName,flat(entryTarget-root.Position).Magnitude)
         if tick()-entryCheck>=2 then
             if entryLast and flat(root.Position-entryLast).Magnitude<0.5 then
-                Move.petalUseModule=true
+                if Move.mode~="moveto" then Move.petalUseModule=true end
                 hum.Jump=true
             end
             entryLast=root.Position; entryCheck=tick()
@@ -1362,8 +1367,11 @@ local dMove = AfkTab:CreateDropdown({
     Callback = function(opt)
         local n = type(opt) == "table" and opt[1] or opt
         if MODE_LABELS[n] then
+            if Move.mode~=MODE_LABELS[n] and not Move.users.flip then Move.stop(getHumanoid(),getRoot()) end
             Move.mode = MODE_LABELS[n]
             Move.modeName = n
+            Move.petalUseModule=false
+            saveConfig(true)
         end
     end,
 })
