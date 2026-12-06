@@ -707,7 +707,7 @@ end
 local AfkTab = Window:CreateTab("自動撿花")
 
 -- 掛機
-AfkTab:CreateSection("01｜自動撿花")
+AfkTab:CreateSection("自動撿花")
 
 do
     local petalOn = false
@@ -1231,7 +1231,7 @@ do
     end)
     -- 啟用狀態獨立儲存，可跨服續掛
 
-    AfkTab:CreateSection("02｜撿花區域與防護")
+    AfkTab:CreateSection("撿花區域與防護")
     local dZone = AfkTab:CreateDropdown({
         Name = "地塊選擇",
         Options = {"草地區", "木板區", "全部"},
@@ -1353,7 +1353,7 @@ do
 end
 
 
-AfkTab:CreateSection("03｜移動方式與飄行")
+AfkTab:CreateSection("移動方式與飄行")
 
 local dMove = AfkTab:CreateDropdown({
     Name = "移動方式",
@@ -1411,7 +1411,7 @@ end)
 
 -- ========== 自動翻機器人 ==========
 local AfkTab = Window:CreateTab("自動翻機器人")
-AfkTab:CreateSection("01｜翻機器人")
+AfkTab:CreateSection("翻機器人")
 
 do
     local flipOn = false
@@ -1990,7 +1990,7 @@ do
     FarmAPI.setFlip = function(v) tFlip:Set(v) end
     -- 啟用狀態於所有子設定註冊後登記，以便跨服正確載入。
 
-    AfkTab:CreateSection("02｜傳送後穩定等待")
+    AfkTab:CreateSection("傳送後穩定等待")
     local iSettle=AfkTab:CreateInput({Name="傳送後最少等待（秒）",PlaceholderText="預設 7；3~30",Callback=function(t)
         local n=tonumber(t)
         if n and n>=3 and n<=30 then settleSeconds=n; saveConfig(true) else notify("輸入錯誤","請輸入 3~30") end
@@ -2001,7 +2001,7 @@ do
         if n and n>=1 and n<=10 then stableSeconds=n; saveConfig(true) else notify("輸入錯誤","請輸入 1~10") end
     end})
     regNumber("robotStableSeconds",iStable,function() return stableSeconds end,function(v) stableSeconds=math.clamp(v,1,10) end)
-    AfkTab:CreateSection("03｜穿透、飄行與下降")
+    AfkTab:CreateSection("穿透、飄行與下降")
     local tRise=AfkTab:CreateToggle({Name="找不到機器人時自動浮上來",CurrentValue=true,Callback=function(v) autoRise=v end})
     regToggle("robotAutoRise",tRise,function() return autoRise end)
     local tFlipNoclip=AfkTab:CreateToggle({Name="翻機器人時自動穿透",CurrentValue=true,Callback=function(v)
@@ -2038,7 +2038,7 @@ do
         if n and n>=10 and n<=500 then farRange=n else notify("輸入錯誤","請輸入 10~500") end
     end})
     regNumber("robotFarRange",iFar,function() return farRange end,function(v) farRange=math.clamp(v,10,500) end)
-    AfkTab:CreateSection("04｜集合點與翻獎參數｜652.1, 3.2, -552.7")
+    AfkTab:CreateSection("集合點與翻獎參數｜652.1, 3.2, -552.7")
     local iFlipDelay = AfkTab:CreateInput({
         Name = "翻機器人間隔（秒）",
         PlaceholderText = "預設 7.2（遊戲冷卻 7 秒）",
@@ -2088,13 +2088,13 @@ end
 
 
 SettingsTab=Window:CreateTab("設定")
-SettingsTab:CreateSection("01｜掛機設定檔")
+SettingsTab:CreateSection("掛機設定檔")
 SettingsTab:CreateButton({Name="儲存全部掛機設定",Callback=function() saveSettings(); saveConfig() end})
 SettingsTab:CreateButton({Name="載入撿花與翻機器人設定",Callback=function()
     loadingFlowerConfig=true; loadConfig(false); loadingFlowerConfig=false
 end})
 SettingsTab:CreateButton({Name="刪除撿花與翻機器人存檔（連按兩次）",Callback=deleteConfig})
-SettingsTab:CreateSection("02｜跨服續掛")
+SettingsTab:CreateSection("跨服續掛")
 loadingFlowerConfig=true
 loadConfig(true)
 loadingFlowerConfig=false
