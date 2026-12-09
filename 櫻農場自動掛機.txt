@@ -1405,7 +1405,6 @@ do
     local tFlip
     local flipFly, descendOn, descendAmount, descendSpeed = false, false, 2, 2
     local flipNoclip=true
-    local stagePos=Vector3.new(652.1,3.2,-552.7)
     local farRange=80
     local staged=false
     local stageRoot=nil
@@ -1640,12 +1639,9 @@ do
         return best, bestCd
     end
 
-    -- Recovery is a separate phase: ascend once, restore collision, walk to the
-    -- user-supplied surface waypoint, and only then resume normal downward-only flipping.
+    -- Use the full flower platform bounds, independent of the selected sub-zone.
     local function beginRecovery(root)
-        local oldBase=descentBase
-        local wasLower=Move.flipDepthActive
-        event("重新入場｜位置 "..vec(root.Position).."｜之前起點Y "..num(oldBase).."｜下降中 "..tostring(wasLower==true))
+        event("重新入場｜位置 "..vec(root.Position))
         clearDepth()
         staged=false
         stageRoot=root
@@ -1653,25 +1649,33 @@ do
         stageLastPos=root.Position; stageLastCheck=tick()
         stageEntryPos=nil; entryDirection=nil; entryTarget=nil; entrySince=nil; entrySample=nil
         Move.dir=nil
+        Move.robotRiseY=nil
+        Move.robotSettling=false
         Move.transitModule=false
         Move.robotTransit=true
+        Move.dropFly()
+        if FarmAPI.releasePetal then FarmAPI.releasePetal() end
         setNoclipUser("petal",false)
-        local y=math.max(stagePos.Y,wasLower and (oldBase or stagePos.Y) or stagePos.Y)
-        if autoRise and root.Position.Y<y-0.25 then
-            stagePhase="rise"
-            Move.robotRiseY=y
-            setNoclipUser("flip",true)
-            targetInfo=string.format("找不到機器人，浮回 Y %.2f",y)
-        else
+        setNoclipUser("flip",false)
+        local p=root.Position
+        if p.X>=587 and p.X<=1001 and p.Z>=-693 and p.Z<=-495 then
+            local edges={
+                {p.X-587,Vector3.new(581,p.Y,p.Z)},
+                {1001-p.X,Vector3.new(1007,p.Y,p.Z)},
+                {p.Z+693,Vector3.new(p.X,p.Y,-699)},
+                {-495-p.Z,Vector3.new(p.X,p.Y,-489)}
+            }
+            table.sort(edges,function(x,y) return x[1]<y[1] end)
+            entryTarget=edges[1][2]
+            event("最近平台邊緣｜目標 "..vec(entryTarget))
             stagePhase="walk"
-            Move.robotRiseY=nil
-            Move.dropFly()
-            setNoclipUser("flip",false)
+        else
+            stagePhase="wait"; entrySince=tick()
         end
     end
 
     local function startSettle(root,hum)
-        event("傳送後開始等待｜位置 "..vec(root.Position))
+        event("入場後開始等待｜位置 "..vec(root.Position))
         Move.stop(hum,root)
         Move.dropFly()
         Move.robotSettling=true
@@ -1697,7 +1701,7 @@ do
             if stagePhase=="loading" then
                 finish("載入尚未穩定","等待畫面、角色及機器人載入逾時，未開始下降")
             else
-                finish("集合點未到達","回升或走路逾時，已停止翻機器人")
+                finish("平台入場逾時","走路或落地逾時，已停止翻機器人")
             end
             return false
         end
@@ -1739,53 +1743,39 @@ do
             targetInfo="機器人區已確認，恢復翻機器人"
             return true
         end
-        -- Use one straight crossing, not repeated left/right stepping.
-        -- Detect sudden position change after approaching the entry point.
+        -- Walk off the actual platform edge; let gravity handle the transition.
         setNoclipUser("flip",false)
         setNoclipUser("petal",false)
-        local previous=entrySample
-        entrySample=root.Position
-        local jumped=stageEntryPos and previous and ((root.Position-previous).Magnitude>10 or math.abs(root.Position.Y-stageEntryPos.Y)>5)
-        if jumped and stagePhase~="loading" then
-            startSettle(root,hum)
-        end
-        if stagePhase=="walk" then
-            local off=flat(stagePos-root.Position)
-            if off.Magnitude<=7 and math.abs(root.Position.Y-stagePos.Y)<=5 then
-                stageEntryPos=root.Position
-                entryDirection=off.Magnitude>0.4 and off.Unit or (Move.dir or Vector3.new(0,0,1))
-                entryDirection=flat(entryDirection)
-                if entryDirection.Magnitude<0.1 then entryDirection=Vector3.new(0,0,1) else entryDirection=entryDirection.Unit end
-                entryTarget=stagePos+entryDirection*4
-                stagePhase="cross"
-                entrySince=tick()
-                stageLastPos=root.Position; stageLastCheck=tick()
-            else
-                walkToStage(stagePos,"前往集合點 652.1, 3.2, -552.7")
-                return false
+        if stagePhase=="walk" or stagePhase=="wait" then
+            local closeRobot=robot and (robot.Position-root.Position).Magnitude<=farRange
+                and math.abs(robot.Position.Y-root.Position.Y)<=12
+            if closeRobot then
+                startSettle(root,hum)
+            elseif stagePhase=="walk" then
+                if not entryTarget then
+                    finish("未確認掛機平台","目前不在全部掛機區內，也未找到附近機器人，請先手動入場")
+                    return false
+                end
+                local p=root.Position
+                local outside=p.X<587 or p.X>1001 or p.Z<-693 or p.Z>-495
+                local falling=hum.FloorMaterial==Enum.Material.Air and root.AssemblyLinearVelocity.Y<-1
+                if falling or (outside and flat(entryTarget-p).Magnitude<=1.5) then
+                    Move.stop(hum,root)
+                    stagePhase="wait"; entrySince=tick()
+                    event("離開平台，等待自然落地｜位置 "..vec(p))
+                else
+                    walkToStage(entryTarget,"前往掛機平台最近邊緣")
+                    return false
+                end
             end
-        end
-        if stagePhase=="cross" then
-            local passed=flat(root.Position-stagePos):Dot(entryDirection)
-            if passed>=3 or flat(entryTarget-root.Position).Magnitude<=1.2 then
+            if stagePhase=="wait" then
                 Move.stop(hum,root)
-                stagePhase="wait"; entrySince=tick()
-                targetInfo="已直線通過集合點，等待傳送"
-            else
-                walkToStage(entryTarget,"固定方向穿過集合點")
-                if tick()-entrySince>12 then
-                    finish("集合點未通過","直線移動卡住，已停止；不再左右折返")
+                targetInfo="已離開平台，等待自然落地及機器人載入"
+                if tick()-entrySince>=35 then
+                    finish("入場未確認","等待自然落地逾時，請確認平台邊緣與角色位置")
                 end
                 return false
             end
-        end
-        if stagePhase=="wait" then
-            Move.stop(hum,root)
-            targetInfo="等待傳送觸發，不再左右走"
-            if tick()-entrySince>=5 then
-                finish("傳送未確認","已走過指定座標但未偵測傳送；請確認踩踏位置")
-            end
-            return false
         end
         if stagePhase=="loading" then
             Move.stop(hum,root)
@@ -2081,8 +2071,8 @@ do
     end})
     -- 啟用狀態於所有子設定註冊後登記，以便跨服正確載入。
 
-    AfkTab:CreateSection("傳送後穩定等待")
-    local iSettle=AfkTab:CreateInput({Name="傳送後最少等待（秒）",PlaceholderText="預設 7；3~30",Callback=function(t)
+    AfkTab:CreateSection("入場後穩定等待")
+    local iSettle=AfkTab:CreateInput({Name="入場後最少等待（秒）",PlaceholderText="預設 7；3~30",Callback=function(t)
         local n=tonumber(t)
         if n and n>=3 and n<=30 then settleSeconds=n; saveConfig(true) else notify("輸入錯誤","請輸入 3~30") end
     end})
