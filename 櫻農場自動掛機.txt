@@ -1659,15 +1659,8 @@ do
         setNoclipUser("flip",false)
         local p=root.Position
         if p.X>=587 and p.X<=1001 and p.Z>=-693 and p.Z<=-495 then
-            local edges={
-                {p.X-587,Vector3.new(581,p.Y,p.Z)},
-                {1001-p.X,Vector3.new(1007,p.Y,p.Z)},
-                {p.Z+693,Vector3.new(p.X,p.Y,-699)},
-                {-495-p.Z,Vector3.new(p.X,p.Y,-489)}
-            }
-            table.sort(edges,function(x,y) return x[1]<y[1] end)
-            entryTarget=edges[1][2]
-            event("最近平台邊緣｜目標 "..vec(entryTarget))
+            entryTarget=Vector3.new(591.7,4.3,-493.6)
+            event("固定平台出口 B｜目標 "..vec(entryTarget))
             stagePhase="walk"
         else
             stagePhase="wait"; entrySince=tick()
@@ -1764,7 +1757,7 @@ do
                     stagePhase="wait"; entrySince=tick()
                     event("離開平台，等待自然落地｜位置 "..vec(p))
                 else
-                    walkToStage(entryTarget,"前往掛機平台最近邊緣")
+                    walkToStage(entryTarget,"前往固定出口 B")
                     return false
                 end
             end
@@ -1786,7 +1779,7 @@ do
             local closeRobot=robot and (robot.Position-root.Position).Magnitude<=farRange and math.abs(robot.Position.Y-root.Position.Y)<=12
             local still=settlePos and (root.Position-settlePos).Magnitude<=0.35 and root.AssemblyLinearVelocity.Magnitude<=1.5
             settlePos=root.Position
-            local good=closeRobot and still and now-lastBadFrame>=0.3
+            local good=closeRobot and still and hum.FloorMaterial~=Enum.Material.Air and now-lastBadFrame>=0.3
             if good then settleSince=settleSince or now else settleSince=nil end
             local age=now-(settleAt or now)
             local stable=settleSince and now-settleSince or 0
