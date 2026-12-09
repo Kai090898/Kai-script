@@ -507,6 +507,7 @@ local FishTab = Window:CreateTab("悠閒釣魚")
 local LavaTab = Window:CreateTab("熔岩攀爬")
 local BjTab = Window:CreateTab("21 點")
 local DungeonTab = Window:CreateTab("深淵地牢")
+local AutoFarmTab = Window:CreateTab("全自動掛機")
 local SetTab = Window:CreateTab("設定")
 
 -- ========== 自動撿花（含移動方式）==========
@@ -1504,7 +1505,7 @@ end
 --  做法：直接觸發農場畫面上的按鈕，不需要知道 FarmEvent 的參數
 --  不會按任何 Robux 解鎖或解鎖田地的按鈕
 -- ====================================================================
-local AfkTab = FarmTab
+local AfkTab = AutoFarmTab
 AfkTab:CreateSection("獨立農場全自動掛機（跨服續掛）")
 AfkTab:CreateButton({
     Name = "開啟農場全自動掛機（20 秒除蟲／跨服續掛）",
@@ -1522,6 +1523,7 @@ AfkTab:CreateButton({
 })
 -- 獨立版會建立自己的農場介面；請勿同時啟用下方舊版「自動小農場」。
 
+local AfkTab = FarmTab
 AfkTab:CreateSection("每日小農場")
 
 do
