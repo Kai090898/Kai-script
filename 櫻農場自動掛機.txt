@@ -74,7 +74,7 @@ end
 local function cycle()
     -- V3: Rejoin 時 FarmGui 可能尚未建立；必須先按 FarmHud.OpenFarm
     -- 讓遊戲初始化農場，再重新搜尋 GUI，不能先要求 FarmGui 存在。
-    local pg=player:FindFirstChild('PlayerGui') or player:WaitForChild('PlayerGui',10)
+    local pg=player:FindFirstChild('PlayerGui')
     if not pg then status='等待 PlayerGui'; return false end
     local function locateFarm()
         local g=pg:FindFirstChild('FarmGui')
@@ -85,7 +85,7 @@ local function cycle()
     local gui,main=locateFarm()
     local openedByMe=false
     if not main or not main.Visible then
-        local hud=pg:FindFirstChild('FarmHud') or pg:WaitForChild('FarmHud',8)
+        local hud=pg:FindFirstChild('FarmHud')
         local openBtn=hud and (hud:FindFirstChild('OpenFarm',true) or
             findButton(hud,function(t) return has(t,'農場') end))
         if not openBtn then status='等待農場按鈕 OpenFarm'; return false end
@@ -100,10 +100,11 @@ local function cycle()
             status='等待農場初始化，稍後自動重試'
             return false
         end
-        task.wait(0.5)
+        if not deferFarm() then task.wait(0.5) end
     end
     local did={}
     local function action(label,pred,delay)
+        if deferFarm() then return false end
         local btn=findButton(gui,pred)
         if btn and press(btn) then
             table.insert(did,label)
@@ -116,12 +117,12 @@ local function cycle()
     action('除蟲',function(t) return has(t,'🐛') and not has(t,'沒蟲') end)
     action('日照',function(t) return has(t,'☀') and not has(t,'已用') end)
     action('收成',function(t) return has(t,'全部收成') end,0.5)
-    if seedName~='無' then
+    if not deferFarm() and seedName~='無' then
         local seed=findButton(gui,function(t) return has(t,seedName) and has(t,'🌸') end)
         local plant=findButton(gui,function(t) return has(t,'全部種植') end)
         if seed and plant and press(seed) then
             task.wait(0.4)
-            if press(plant) then table.insert(did,'種植'..seedName) end
+            if not deferFarm() and press(plant) then table.insert(did,'種植'..seedName) end
             task.wait(0.5)
         end
     end
@@ -139,7 +140,8 @@ local function runCycle()
     farmBusy=true
     local ok,result=pcall(function()
         pauseFlowers()
-        task.wait(0.35)
+        task.wait(0.1)
+        if deferFarm() then return false end
         return cycle()
     end)
     farmBusy=false
@@ -1534,7 +1536,7 @@ do
             y,delta,elapsed>0 and delta/elapsed or 0,vy,root.AssemblyLinearVelocity.Y,num(gy),num(Move.flipY),
             math.max(0,(Move.flipHoldUntil or 0)-now),tostring(noclipUsers.flip==true),vec(root.Position)),300)
     end
-    deferFarm=function() return flipOn and (Move.robotSettling or (Move.flipDepthActive and not descentReady)) end
+    deferFarm=function() return flipOn and (not staged or Move.robotSettling or (Move.flipDepthActive and not descentReady)) end
     local function clearDepth()
         descentBase,descentRoot,descentReady,descentDeadline=nil,nil,false,nil
         Move.flipY=nil; Move.flipDepthActive=false
@@ -1714,7 +1716,7 @@ do
             local left=flat(dest-root.Position).Magnitude
             targetInfo=string.format("%s｜剩 %.1f 格｜Y %.1f",label,left,root.Position.Y)
             Move.to(hum,root,dest,false)
-            if tick()-stageLastCheck>2 then
+            if tick()-stageLastCheck>0.6 then
                 if stageLastPos and flat(root.Position-stageLastPos).Magnitude<0.4 and left>1.2 then
                     -- Switch only once, never alternate controllers on every stall.
                     Move.transitModule=true
@@ -1970,12 +1972,13 @@ do
                     warn("[卡依腳本] 自動翻機器人錯誤：" .. tostring(err))
                     task.wait(1)
                 end
-                task.wait(0.1)
+                task.wait(staged and 0.1 or 0.04)
             else
+                if flipOn and (farmBusy or farmOpen()) then targetInfo=farmBusy and '等待農場結束本次操作' or '請關閉農場視窗以開始移動' end
                 if Move.robotSettling then settleSince=nil; settlePos=nil end
-                if flipOn and descentDeadline and not descentReady then descentDeadline=descentDeadline+0.3 end
-                if flipOn and stageDeadline and not staged then stageDeadline=stageDeadline+0.3 end
-                task.wait(0.3)
+                if flipOn and descentDeadline and not descentReady then descentDeadline=descentDeadline+0.05 end
+                if flipOn and stageDeadline and not staged then stageDeadline=stageDeadline+0.05 end
+                task.wait(0.05)
             end
         end
     end)
@@ -2025,6 +2028,7 @@ do
             Move.flipFly=flipFly
             Move.setUser("flip", v)
             if v then
+                targetInfo='啟動中｜準備前往固定出口 B'
                 Move.stop(getHumanoid(),getRoot())
                 Move.check()
             else
@@ -2213,7 +2217,7 @@ task.spawn(function()
 end)
 UI:OnClose(function() alive=false end)
 env.KaiSakuraFarmTest={alive=function() return alive end,show=function() UI:SetVisibility(true) end}
-notify('櫻農場掛機','已載入；三功能獨立｜分區入場、防掉落、傳送穩定等待',6)
+notify('櫻農場掛機','已載入；三功能獨立｜固定出口、自然落地、快速入場',6)
 
 ]======]
 local path = 'KaiScript_SakuraFarmAFK_Rejoin_V3.lua'
