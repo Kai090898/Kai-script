@@ -1130,6 +1130,7 @@ local EN = {
     ["跳躍力（輸入數字）"] = "Jump Power (number)",
     ["預設 50，例如 100"] = "Default 50, e.g. 100",
     ["無限跳"] = "Infinite Jump",
+    ["解鎖跳躍"] = "Unlock Jump",
     ["啟用亮度修改"] = "Brightness Modifier",
     ["亮度（輸入數字）"] = "Brightness (number)",
     ["例如 2，越大越亮"] = "e.g. 2, higher = brighter",
@@ -1475,6 +1476,62 @@ local tInfJump = ModTab:CreateToggle({
     end,
 })
 regToggle("infJump", tInfJump, function() return infJumpOn end)
+
+-- 解鎖跳躍：獲授權的 Studio 測試環境
+do
+    local active = false
+    local saved = setmetatable({}, {__mode = "k"})
+    local function restore()
+        for hum, old in pairs(saved) do
+            if hum.Parent then
+                hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, old.enabled)
+                hum.JumpPower = old.power
+                hum.JumpHeight = old.height
+            end
+        end
+        table.clear(saved)
+    end
+    local function apply()
+        if not active then return end
+        local hum = getHumanoid()
+        if not hum then return end
+        if not saved[hum] then
+            saved[hum] = {enabled = hum:GetStateEnabled(Enum.HumanoidStateType.Jumping), power = hum.JumpPower, height = hum.JumpHeight}
+        end
+        hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+        if hum.UseJumpPower then
+            if hum.JumpPower <= 0 then hum.JumpPower = 50 end
+        else
+            if hum.JumpHeight <= 0 then hum.JumpHeight = 7.2 end
+        end
+    end
+    local tUnlockJump
+    tUnlockJump = ModTab:CreateToggle({
+        Name = "解鎖跳躍",
+        CurrentValue = false,
+        Callback = function(v)
+            if v and not RunService:IsStudio() then
+                notify("解鎖跳躍", "此功能僅供 Roblox Studio 測試")
+                task.defer(function() tUnlockJump:Set(false) end)
+                return
+            end
+            active = v
+            if v then apply() else restore() end
+        end,
+    })
+    local connection = LocalPlayer.CharacterAdded:Connect(function(char)
+        if active then
+            char:WaitForChild("Humanoid", 10)
+            apply()
+        end
+    end)
+    UI:OnClose(function()
+        active = false
+        connection:Disconnect()
+        restore()
+    end)
+end
+
 
 -- 畫面
 ModTab:CreateSection("畫面")
