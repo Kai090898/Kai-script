@@ -311,12 +311,9 @@ function Move.effective()
         if Move.petalUseModule or not hasTouchApi or not center or UI:IsOverMenu(center.X,center.Y) then return "module" end
         return "touch"
     end
-    if Move.users.flip and Move.robotTransit then
-        local center=stickGeometry()
-        if Move.transitModule or not hasTouchApi or not center or UI:IsOverMenu(center.X,center.Y) then return "module" end
-        return "touch"
-    end
+    if Move.users.flip and Move.robotTransit then return "moveto" end
     if Move.users.flip and (Move.flipFly or Move.flipDepthActive) then return "fly" end
+    if Move.users.flip then return "moveto" end
     if Move.mode == "moveto" then
         return "moveto"
     end
@@ -368,7 +365,8 @@ function Move.to(hum, root, pos, clamp)
     if Move.effective() == "moveto" then
         Move.dir=nil
         Move.vec=Vector3.zero
-        hum:MoveTo(pos)
+        Move.directHum=hum
+        hum:MoveTo(Move.users.flip and Vector3.new(pos.X,root.Position.Y,pos.Z) or pos)
         return
     end
     local off = flat(pos - root.Position)
@@ -402,7 +400,8 @@ function Move.stop(hum, root)
         sendTouch(2,Move.lx,Move.ly)
         Move.touching=false
     end
-    if Move.mode=="moveto" and hum and root then hum:MoveTo(root.Position) end
+    if (Move.mode=="moveto" or Move.users.flip or Move.directHum==hum) and hum and root then hum:MoveTo(root.Position) end
+    Move.directHum=nil
 end
 
 -- 放開搖桿（關閉腳本時用）
@@ -1661,8 +1660,8 @@ do
         setNoclipUser("flip",false)
         local p=root.Position
         if p.X>=587 and p.X<=1001 and p.Z>=-693 and p.Z<=-495 then
-            entryTarget=Vector3.new(591.7,4.3,-493.6)
-            event("固定平台出口 B｜目標 "..vec(entryTarget))
+            entryTarget=Vector3.new(594.4,-94.2,-486.1)
+            event("固定落點 C｜目標 "..vec(entryTarget))
             stagePhase="walk"
         else
             stagePhase="wait"; entrySince=tick()
@@ -1718,9 +1717,8 @@ do
             Move.to(hum,root,dest,false)
             if tick()-stageLastCheck>0.6 then
                 if stageLastPos and flat(root.Position-stageLastPos).Magnitude<0.4 and left>1.2 then
-                    -- Switch only once, never alternate controllers on every stall.
-                    Move.transitModule=true
-                    if stagePhase=="walk" then hum.Jump=true end
+                    -- Keep direct walking; retry without switching movement controllers.
+                    if stagePhase=="walk" and hum.FloorMaterial~=Enum.Material.Air then hum.Jump=true end
                 end
                 stageLastPos=root.Position; stageLastCheck=tick()
             end
@@ -1743,7 +1741,7 @@ do
         if stagePhase=="walk" or stagePhase=="wait" then
             local closeRobot=robot and (robot.Position-root.Position).Magnitude<=farRange
                 and math.abs(robot.Position.Y-root.Position.Y)<=12
-            if closeRobot then
+            if closeRobot and hum.FloorMaterial~=Enum.Material.Air then
                 startSettle(root,hum)
             elseif stagePhase=="walk" then
                 if not entryTarget then
@@ -1751,14 +1749,12 @@ do
                     return false
                 end
                 local p=root.Position
-                local outside=p.X<587 or p.X>1001 or p.Z<-693 or p.Z>-495
-                local falling=hum.FloorMaterial==Enum.Material.Air and root.AssemblyLinearVelocity.Y<-1
-                if falling or (outside and flat(entryTarget-p).Magnitude<=1.5) then
+                if flat(entryTarget-p).Magnitude<=1.5 then
                     Move.stop(hum,root)
                     stagePhase="wait"; entrySince=tick()
-                    event("離開平台，等待自然落地｜位置 "..vec(p))
+                    event("到達 C 點水平位置，等待自然落地｜位置 "..vec(p))
                 else
-                    walkToStage(entryTarget,"前往固定出口 B")
+                    walkToStage(entryTarget,"前往固定落點 C")
                     return false
                 end
             end
@@ -2028,7 +2024,7 @@ do
             Move.flipFly=flipFly
             Move.setUser("flip", v)
             if v then
-                targetInfo='啟動中｜準備前往固定出口 B'
+                targetInfo='啟動中｜準備前往固定落點 C'
                 Move.stop(getHumanoid(),getRoot())
                 Move.check()
             else
