@@ -1676,9 +1676,10 @@ do
         setNoclipUser("flip",false)
         setNoclipUser("petal",false)
         stagePhase="loading"
-        settleAt=tick()
-        stageDeadline=tick()+35
-        targetInfo="等待落地及機器人載入"
+        settleAt=tick(); settleSince=nil; settlePos=root.Position; settleRoot=root
+        stageDeadline=tick()+math.max(45,settleSeconds+stableSeconds+15)
+        widenView()
+        targetInfo="等待落地及畫面穩定"
     end
     local function stageIfFar(root,hum,robot)
         if stageRoot~=root then clearTransit(); clearDepth(); stageRoot=root end
@@ -1771,10 +1772,18 @@ do
             Move.stop(hum,root)
             local closeRobot=robot and (robot.Position-root.Position).Magnitude<=farRange
                 and math.abs(robot.Position.Y-root.Position.Y)<=12
-            if closeRobot and hum.FloorMaterial~=Enum.Material.Air then
-                return completeEntry()
-            end
-            targetInfo="等待落地及機器人載入"
+            Move.robotSettling=true
+            widenView()
+            local now=tick()
+            if settleRoot~=root then startSettle(root,hum); return false end
+            local still=settlePos and (root.Position-settlePos).Magnitude<=0.35 and root.AssemblyLinearVelocity.Magnitude<=1.5
+            settlePos=root.Position
+            local good=closeRobot and still and hum.FloorMaterial~=Enum.Material.Air and now-lastBadFrame>=0.3
+            if good then settleSince=settleSince or now else settleSince=nil end
+            local age=now-(settleAt or now)
+            local stable=settleSince and now-settleSince or 0
+            targetInfo=string.format("載入穩定中｜%.1f/%.1fs｜穩定 %.1f/%.1fs",age,settleSeconds,stable,stableSeconds)
+            if age>=settleSeconds and stable>=stableSeconds then return completeEntry() end
             return false
         end
         return false
@@ -2056,14 +2065,13 @@ do
     end})
     -- 啟用狀態於所有子設定註冊後登記，以便跨服正確載入。
 
-    -- 舊等待設定保留相容性，但不再影響入場流程
-    AfkTab:CreateSection("舊版等待設定（已停用）")
-    local iSettle=AfkTab:CreateInput({Name="舊版最少等待（不生效）",PlaceholderText="預設 7；3~30",Callback=function(t)
+    AfkTab:CreateSection("入場後穩定等待")
+    local iSettle=AfkTab:CreateInput({Name="入場後最少等待（秒）",PlaceholderText="預設 7；3~30",Callback=function(t)
         local n=tonumber(t)
         if n and n>=3 and n<=30 then settleSeconds=n; saveConfig(true) else notify("輸入錯誤","請輸入 3~30") end
     end})
     regNumber("robotSettleSeconds",iSettle,function() return settleSeconds end,function(v) settleSeconds=math.clamp(v,3,30) end)
-    local iStable=AfkTab:CreateInput({Name="舊版穩定時間（不生效）",PlaceholderText="預設 2.5；1~10",Callback=function(t)
+    local iStable=AfkTab:CreateInput({Name="連續穩定時間（秒）",PlaceholderText="預設 2.5；1~10",Callback=function(t)
         local n=tonumber(t)
         if n and n>=1 and n<=10 then stableSeconds=n; saveConfig(true) else notify("輸入錯誤","請輸入 1~10") end
     end})
