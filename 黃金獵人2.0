@@ -1,0 +1,675 @@
+-- Kai 黃金獵人 2.0 挖礦 V5 | LocalScript
+-- 在兩個有權部署的測試地圖各自放入 StarterPlayerScripts。首次功能預設關閉，開啟自動載入時恢復上次選擇。
+-- 測試副本若有新 PlaceId，調整以下兩個 ID。從遊戲內既有提示互動。
+-- 搭配 Kai_Gold_Settings_V5 進行伺服器存檔。挖礦循環到滿額或手動停止；熔煉與傳送維持單次。
+local HOME,FIELD=107175140535005,16446142514
+local points={
+{-45.6,-2.1,-133.7},{-63.6,-2.1,-151.7},{-63.6,-2.1,-187.7},
+{-45.6,-2.1,-205.7},{8.4,-2.1,-187.7},{44.4,-2.1,-187.7},
+{62.4,-2.1,-169.7},{44.4,-2.1,-151.7},{26.4,-2.1,-133.7},
+{8.4,-2.1,-151.7},{-9.6,-2.1,-133.7},{-45.6,-2.1,-169.7},
+{26.4,-2.1,-205.7},{62.4,-2.1,-205.7},{-14.9,-1.1,-75.1}}
+local function allow(kind,path,action,object,d)
+    if d>3 then return false end
+    if kind=="dig" then return path=="Workspace.Dig Spot.Part.ProximityPrompt" and action=="Dig" and object=="WGC Gold Hunters" end
+    if kind=="smelt" then return path=="Workspace.Interactable.Smelter.Attachment.@PROMPT" and action=="Smelt" end
+    if action~="Teleport" then return false end
+    if kind=="out" then return path=="Workspace.Interactable.PGportals.Portal.PortalPlatform.Portal.Attachment.PROMPT" end
+    return kind=="back" and path=="Workspace.[WGC Integration] Scanner.Portal.@FACE.Attachment.@PROMPT"
+end
+local function clean(t)
+    return (t:gsub("<.->",""):gsub("／","/"):gsub("⁄","/"):gsub("∕","/"):gsub(" "," "):gsub("　"," "):gsub("​",""))
+end
+local function ratio(raw)
+    local t=clean(raw)
+    local n=tonumber(t:match("%f[%d](%d+)%s*/%s*30%f[%D]"))
+    if n and n<=30 then return n end
+end
+local function arm(s,now)
+    if s.start then return end
+    s.ready=false
+    s.base,s.before,s.start=s.bars,s.ore,now
+    s.spent=false
+end
+local function update(s,ore,bars,now)
+    if ore~=nil then s.ore=ore end
+    if bars~=nil then s.bars=bars end
+    if not s.start then return end
+    local msg
+    if ore and s.before and ore<s.before and not s.spent then
+        s.spent=true
+        msg="開始扣礦"
+    end
+    if s.spent and bars and s.base and bars>s.base then
+        msg=string.format("黃金條 +%d，觸發至入帳 %.2f 秒，可前往傳送門",bars-s.base,now-s.start)
+        s.ready=true
+        s.start=nil
+    elseif now-s.start>60 then
+        msg="60 秒內未確認入帳，請核對數量"
+        s.start=nil
+    end
+    return msg
+end
+
+-- UI
+if game.PlaceId~=HOME and game.PlaceId~=FIELD then return end
+local home=game.PlaceId==HOME
+local player=game:GetService("Players").LocalPlayer
+local pg=player:WaitForChild("PlayerGui")
+local prompts=game:GetService("ProximityPromptService")
+local input=game:GetService("UserInputService")
+local function make(class,parent,props)
+    local o=Instance.new(class)
+    for k,v in pairs(props) do o[k]=v end
+    o.Parent=parent
+    return o
+end
+
+local old=pg:FindFirstChild("KaiGoldTest1")
+if old then
+    local open=old:FindFirstChild("KaiGoldOpen")
+    if open and open:IsA("BindableEvent") then
+        old.Enabled=true
+        open:Fire()
+        return
+    end
+    old:Destroy()
+end
+local gui=make("ScreenGui",pg,{Name="KaiGoldTest1",ResetOnSpawn=false,DisplayOrder=50})
+local function panel(class,parent,x,y,w,h,title,color)
+    local o=make(class,parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
+        BackgroundColor3=Color3.fromRGB(27,31,46),BorderSizePixel=0})
+    if title then
+        o.Text=title
+        o.TextColor3=color or Color3.fromRGB(242,244,253)
+        o.TextSize=15
+        o.Font=Enum.Font.GothamMedium
+    end
+    make("UICorner",o,{CornerRadius=UDim.new(0,8)})
+    return o
+end
+local root=panel("Frame",gui,0,0,318,317)
+root.Position=UDim2.new(.5,-159,.15,0)
+local gold=Color3.fromRGB(255,209,99)
+local handle=panel("TextLabel",root,0,0,232,40,"Kai  |  黃金挖礦 V5   ⠿",gold)
+handle.Active=true
+local mini=panel("TextButton",root,232,0,42,40,"−")
+local close=panel("TextButton",root,275,0,42,40,"×")
+local body=panel("Frame",root,0,40,318,277)
+local status=panel("TextLabel",body,4,0,310,49,"",gold)
+status.TextSize=14
+
+local toggle=panel("TextButton",body,6,50,99,38,"開始",gold)
+local gate=panel("TextButton",body,110,50,99,38,"傳送門 關")
+local stop=panel("TextButton",body,214,50,98,38,"全部停止")
+stop.BackgroundColor3=Color3.fromRGB(141,51,55)
+local loadButton=panel("TextButton",body,6,94,106,37,"自動載入")
+local retryButton=panel("TextButton",body,115,94,92,37,"重進 關")
+retryButton.Visible=not home
+local persist=panel("TextLabel",body,210,94,104,37,"讀取中",gold)
+persist.TextSize=13
+local info=panel("TextLabel",body,7,137,304,132,"")
+info.TextWrapped=true
+info.TextSize=13
+info.BackgroundColor3=Color3.fromRGB(16,20,33)
+local lines,cons={},{}
+local function log(t)
+    table.insert(lines,t)
+    if #lines>6 then table.remove(lines,1) end
+    info.Text=table.concat(lines,"\n")
+end
+local function listen(signal,fn)
+    table.insert(cons,signal:Connect(fn))
+end
+local open=make("BindableEvent",gui,{Name="KaiGoldOpen"})
+listen(open.Event,function()
+    body.Visible=true
+    root.Size=UDim2.fromOffset(318,317)
+    root.Position=UDim2.new(.5,-159,.15,0)
+    mini.Text="−"
+end)
+listen(mini.Activated,function()
+    body.Visible=not body.Visible
+    root.Size=UDim2.fromOffset(318,body.Visible and 317 or 40)
+    mini.Text=body.Visible and "−" or "+"
+end)
+local drag,start,pos
+listen(handle.InputBegan,function(i)
+    if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then
+        drag,start,pos=i,i.Position,root.AbsolutePosition
+    end
+end)
+listen(input.InputEnded,function(i) if i==drag then drag=nil end end)
+listen(input.InputChanged,function(i)
+    if not drag or not (i==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then return end
+    local d=i.Position-start
+    local size=gui.AbsoluteSize
+    root.Position=UDim2.fromOffset(math.clamp(pos.X+d.X,0,math.max(0,size.X-318)),
+        math.clamp(pos.Y+d.Y,0,math.max(0,size.Y-root.AbsoluteSize.Y)))
+end)
+listen(close.Activated,function() gui:Destroy() end)
+
+local players=game:GetService("Players")
+local shown={}
+local run,gateOn,busy=false,false,false
+local epoch,tries,rounds=0,0,0
+local ore,bars,amount,guess
+local sm={ready=false}
+local paused=false
+local TS=game:GetService("TeleportService")
+local key="KaiGoldV5_"..tostring(game.PlaceId)
+local channel=game:GetService("ReplicatedStorage"):WaitForChild("KaiGoldPrefsV5",2)
+local auto,mainPref,gatePref,rejoin=true,false,false,false
+local loaded,online,dirty=false,false,false
+local returned=false
+pcall(function()
+    local data=TS:GetLocalPlayerTeleportData()
+    returned=type(data)=="table" and data.KaiRejoinV5==true
+end)
+local function save()
+    dirty=true
+    local ok=pcall(function()
+        TS:SetTeleportSetting(key,{auto=auto,main=mainPref,gate=gatePref,rejoin=rejoin})
+    end)
+    if online then
+        channel:FireServer("save",auto,mainPref,gatePref,rejoin)
+        persist.Text="儲存中"
+    else persist.Text=ok and "僅本次連線" or "未儲存" end
+end
+local function restore(data)
+    if type(data)=="table" then
+        auto=data.auto~=false
+        mainPref=data.main==true
+        gatePref=data.gate==true
+        rejoin=data.rejoin==true
+    end
+    if auto then run,gateOn=mainPref,gatePref end
+    loaded=true
+end
+local function fallback()
+    local ok,data=pcall(function() return TS:GetTeleportSetting(key) end)
+    restore(ok and data or nil)
+    persist.Text="僅本次連線"
+end
+if channel then
+    listen(channel.OnClientEvent,function(op,ok,data)
+        if op=="load" then
+            online=ok
+            if dirty then
+                if online then save() end
+            elseif not loaded then
+                if ok then restore(data) persist.Text="已載入" else fallback() end
+            end
+        elseif op=="saved" then persist.Text=ok and "已儲存" or "儲存失敗"
+        elseif op=="failed" then log("重進失敗，請手動重進") end
+    end)
+    channel:FireServer("load")
+    task.delay(8,function() if gui.Parent and not loaded then fallback() end end)
+else fallback() end
+
+local used={}
+local function paint()
+    loadButton.Text=auto and "自動載入 開" or "自動載入 關"
+    retryButton.Text=rejoin and "重進 開" or "重進 關"
+    toggle.Text=(home and "熔煉 " or "挖礦 ")..(run and "開" or "關")
+    gate.Text=(home and "出發 " or "回程 ")..(gateOn and "開" or "關")
+    gate.BackgroundColor3=gateOn and Color3.fromRGB(29,107,83) or Color3.fromRGB(48,60,85)
+    status.Text=home and ("主遊戲   礦石 "..(ore or "—").."   黃金條 "..(bars or "—"))
+        or ("礦量 "..(amount or "—").."/30  第"..rounds.."輪 "..tries.." 點  略過 "..#used)
+    if guess then status.Text=status.Text.."  近身推定" end
+    if paused then status.Text=status.Text.."  暫停" end
+end
+local function actor()
+    local ch=player.Character
+    if not ch then return end
+    local h=ch:FindFirstChildOfClass("Humanoid")
+    local r=ch:FindFirstChild("HumanoidRootPart")
+    if h and h.Health>0 and r then return h,r end
+end
+local function cancel(msg)
+    epoch=epoch+1
+    run,gateOn,busy=false,false,false
+    if msg then log(msg) paint() end
+end
+listen(loadButton.Activated,function()
+    if not loaded then return end
+    auto=not auto
+    if auto then mainPref,gatePref=run,gateOn end
+    save() paint()
+end)
+listen(retryButton.Activated,function()
+    if not loaded then return end
+    if not online or not auto then log("重進需自動載入和伺服器存檔") return end
+    rejoin=not rejoin
+    save() paint()
+end)
+listen(stop.Activated,function()
+    loaded=true
+    mainPref,gatePref,rejoin=false,false,false
+    save()
+    cancel("已停止，已送出的互動無法撤回") end)
+gui.Destroying:Connect(function() cancel() for _,c in ipairs(cons) do c:Disconnect() end end)
+listen(player.CharacterRemoving,function() cancel("角色重生，請重新開啟") end)
+listen(prompts.PromptShown,function(p) shown[p]=true end)
+listen(prompts.PromptHidden,function(p) shown[p]=nil end)
+-- 保留隱藏但已載入的提示作定位；挖掘前另核對提示和角色距離。
+local registry={}
+local function register(o)
+    if not home and o:IsA("ProximityPrompt") then registry[o]=true end
+end
+listen(workspace.DescendantAdded,register)
+listen(workspace.DescendantRemoving,function(o)
+    registry[o]=nil
+    shown[o]=nil
+end)
+for _,o in ipairs(workspace:GetDescendants()) do
+    register(o)
+    if o:IsA("ProximityPrompt") and (o.ActionText=="Dig" or o.ActionText=="Smelt" or o.ActionText=="Teleport") then
+        shown[o]=true
+    end
+end
+local function position(o)
+    if not o then return end
+    if o:IsA("Attachment") then return o.WorldPosition end
+    if o:IsA("BasePart") then return o.Position end
+    if o:IsA("Model") then return o:GetPivot().Position end
+end
+local function digPosition(p)
+    if p.Enabled and p.HoldDuration==0 and p:IsDescendantOf(workspace)
+        and allow("dig",p:GetFullName(),p.ActionText,p.ObjectText,0) then
+        return position(p.Parent)
+    end
+end
+local function nearestDig(origin,seen,done)
+    local target,pos,best=nil,nil,math.huge
+    for p in pairs(registry) do
+        if not seen[p] then
+            local v=digPosition(p)
+            if v then
+                local d=(v-origin).Magnitude
+                if d<best then
+                    local fresh=true
+                    for _,q in ipairs(done) do
+                        if (q-v).Magnitude<4 then fresh=false break end
+                    end
+                    if fresh then target,pos,best=p,v,d end
+                end
+            end
+        end
+    end
+    return target,pos
+end
+local function anchor(origin,visited,done)
+    local best,index,at=math.huge,nil,nil
+    for i,v in ipairs(points) do
+        if not visited[i] then
+            local x=Vector3.new(v[1],v[2],v[3])
+            for _,q in ipairs(done) do
+                if (x-q).Magnitude<=8 then visited[i]=true break end
+            end
+            local d=(x-origin).Magnitude
+            if not visited[i] and d<best then best,index,at=d,i,x end
+        end
+    end
+    return index,at
+end
+local function find(kind,at)
+    local h,r=actor()
+    if not h then return end
+    for p in pairs(shown) do
+        if not p:IsDescendantOf(workspace) then shown[p]=nil
+        elseif p.Enabled and p.HoldDuration==0 then
+            local v=position(p.Parent)
+            if v and (v-r.Position).Magnitude<=p.MaxActivationDistance
+                and allow(kind,p:GetFullName(),p.ActionText,p.ObjectText,(v-at).Magnitude) then return p end
+        end
+    end
+end
+local function counter(c,id)
+    local f=c and c:FindFirstChild(id)
+    local o=f and f:FindFirstChild("Counter")
+    if o then return tonumber((clean(o.ContentText):gsub(",",""))) end
+end
+local function hud()
+    local oldOre,oldBars=ore,bars
+    local h=pg:FindFirstChild("HUD")
+    local c=h and h:FindFirstChild("GoldCounters")
+    ore,bars=counter(c,"GoldOreCounter"),counter(c,"GoldBarCounter")
+    if oldOre and oldBars and ore and ore<oldOre and not sm.start then
+        sm={bars=oldBars,ore=oldOre}
+        arm(sm,os.clock())
+    end
+    if sm.ready and ore and ore>sm.ore then sm.ready=false end
+    if sm.start then
+        local msg=update(sm,ore,bars,os.clock())
+        if msg then log(msg) end
+        if not sm.start and not sm.ready then paused=true cancel("未確認入帳，停止出發") end
+    end
+end
+local tracked={}
+local function track(o)
+    if o.Name=="Currency Bar" or o.Name=="Currency Bar Full" then tracked[o]={} end
+end
+if not home then
+    listen(workspace.ChildAdded,track)
+    listen(workspace.ChildRemoved,function(o) tracked[o]=nil end)
+    for _,o in ipairs(workspace:GetChildren()) do track(o) end
+end
+local function readBar(part,s)
+    local bb=part:FindFirstChild("BillboardGui")
+    local o=bb and bb:FindFirstChild("@COUNT",true)
+    local ch=player.Character
+    local head=ch and ch:FindFirstChild("Head")
+    if not head or not o or not bb.Enabled or not o:IsA("GuiObject") then return end
+    local a=o
+    while a and a~=bb do
+        if a:IsA("GuiObject") and not a.Visible then return end
+        a=a.Parent
+    end
+    if not (o:IsA("TextLabel") or o:IsA("TextButton")) then return end
+    local n=ratio(o.ContentText)
+    if not n then return end
+    local target=bb.Adornee or part
+    if target:IsDescendantOf(ch) then return n,true end
+    local pos=position(target)
+    if not pos or (head.Position-pos).Magnitude>4 then return end
+    for _,pl in ipairs(players:GetPlayers()) do
+        if pl~=player and pl.Character then
+            local other=pl.Character:FindFirstChild("Head")
+            if target:IsDescendantOf(pl.Character) or (other and (other.Position-pos).Magnitude<8) then return end
+        end
+    end
+    if n==30 and part.Name~="Currency Bar Full" then return end
+    return n,false
+end
+local function observe()
+    local now=os.clock()
+    for part,s in pairs(tracked) do
+        local n,direct=readBar(part,s)
+        if not n or n~=s.n then s.since=now s.n=n end
+        if n and (direct or now-s.since>=.35) and (not amount or n>amount or (n==amount and guess and direct)) then
+            amount,guess=n,not direct
+            log((direct and "本人 " or "近身推定 ")..n.."/30")
+        end
+    end
+end
+local function live(id)
+    return gui.Parent and epoch==id and not paused
+end
+local function landing(kind,at,goal,h,r,ch)
+    if kind=="out" or kind=="back" then return goal end
+    local ray=RaycastParams.new()
+    ray.FilterType=Enum.RaycastFilterType.Exclude
+    ray.FilterDescendantsInstances={ch}
+    ray.RespectCanCollide=true
+    local overlap=OverlapParams.new()
+    overlap.FilterType=Enum.RaycastFilterType.Exclude
+    overlap.FilterDescendantsInstances={ch}
+    overlap.RespectCanCollide=true
+    local lift=h.HipHeight+r.Size.Y/2
+    if h.RigType==Enum.HumanoidRigType.R6 then
+        local leg=ch:FindFirstChild("Left Leg")
+        lift=lift+(leg and leg.Size.Y or 2)
+    end
+    local best,score
+    for _,radius in ipairs({4,5.5}) do
+        for i=0,7 do
+            local a=i*math.pi/4
+            local from=at+Vector3.new(math.sin(a)*radius,5,math.cos(a)*radius)
+            local hit=workspace:Raycast(from,Vector3.new(0,-14,0),ray)
+            if hit and hit.Normal.Y>.78 and hit.Material~=Enum.Material.Water then
+                local ground=hit.Position
+                local height=math.max(5,lift+2)
+                local area=CFrame.new(ground+Vector3.new(0,height/2+.25,0))
+                local parts=workspace:GetPartBoundsInBox(area,Vector3.new(2.4,height,2.4),overlap)
+                local rank=math.abs(at.Y-ground.Y-2)+radius*.15
+                if #parts==0 and (not score or rank<score) then
+                    best=ground+Vector3.new(0,lift+.18,0)
+                    score=rank
+                end
+            end
+        end
+    end
+    return best
+end
+local function jumpTo(id,kind,at,goal,probe)
+    local h,r=actor()
+    local ch=player.Character
+    if not h or not ch then return end
+    local function ok()
+        return live(id) and player.Character==ch and h.Health>0 and not h.Sit
+            and not (kind=="dig" and amount==30) and not (kind=="smelt" and (sm.ready or sm.start))
+    end
+    if not ok() then return end
+    local p=find(kind,at)
+    if p then return p end
+    if workspace.StreamingEnabled and (goal-r.Position).Magnitude>60 then
+        pcall(function() player:RequestStreamAroundAsync(goal,1.5) end)
+    end
+    if not ok() then return end
+    if probe and probe() then return end
+    local dest=landing(kind,at,goal,h,r,ch)
+    if not dest then log("找不到可站立地面") return end
+    local face=CFrame.lookAt(dest,Vector3.new(at.X,dest.Y,at.Z))
+    local offset=r.CFrame:ToObjectSpace(ch:GetPivot())
+    ch:PivotTo(face*offset)
+    r.AssemblyLinearVelocity=Vector3.zero
+    r.AssemblyAngularVelocity=Vector3.zero
+    for i=1,18 do
+        task.wait(.08)
+        if not ok() then return end
+        if (r.Position-dest).Magnitude>9 then
+            log("站位偏移，停止本輪")
+            cancel()
+            return
+        end
+        if probe and probe() then return end
+        p=find(kind,at)
+        if p then return p end
+    end
+end
+local function press(id,p)
+    if not live(id) or not p or not p.Parent or not p.Enabled then return false end
+    local hit=false
+    local hook=p.Triggered:Connect(function(who) if who==player then hit=true end end)
+    local success=pcall(function()
+        p:InputHoldBegin()
+        task.wait(.06)
+        p:InputHoldEnd()
+    end)
+    task.wait(.4)
+    hook:Disconnect()
+    return success and hit
+end
+local function remember(v)
+    for _,q in ipairs(used) do if (v-q).Magnitude<4 then return end end
+    table.insert(used,v)
+end
+local function mine(id)
+    local dry=0
+    local function digging() return live(id) and amount~=30 end
+    while digging() do
+        local visited,seen,done={},{},{}
+        local before=#used
+        for _,v in ipairs(used) do table.insert(done,v) end
+        rounds=rounds+1
+        tries=0
+        log("開始第 "..rounds.." 輪")
+        while digging() do
+            local h,r=actor()
+            if not h then return end
+            local function nextLoaded() return nearestDig(r.Position,seen,done) end
+            local target,at=nextLoaded()
+            if not target then
+                local i,x=anchor(r.Position,visited,done)
+                if not i then break end
+                visited[i]=true
+                log("探索區域 "..i)
+                jumpTo(id,"dig",x,x,nextLoaded)
+                if not digging() then return end
+                target,at=nextLoaded()
+                if not target then task.wait(.12) end
+            end
+            if target then
+                seen[target]=true
+                table.insert(done,at)
+                tries=tries+1
+                local index=tries
+                log(string.format("偵測土堆 %.1f, %.1f, %.1f",at.X,at.Y,at.Z))
+                local p=jumpTo(id,"dig",at,at)
+                if not digging() then return end
+                local moved=digPosition(target)
+                if moved and (moved-at).Magnitude>3 then
+                    at=moved
+                    done[#done]=at
+                    log("位置已變，重新定位")
+                    p=jumpTo(id,"dig",at,at)
+                    if not digging() then return end
+                end
+                if p then
+                    local hit=false
+                    for attempt=1,3 do
+                        if not digging() then return end
+                        if attempt>1 then log("土堆 "..index.." 重試 "..(attempt-1).."/2") end
+                        if not digPosition(p) then break end
+                        hit=press(id,p) or hit
+                        if not digging() then return end
+                        if attempt==3 then break end
+                        -- 即使 Triggered 已送出，原地提示仍在或重新出現時可再試。
+                        p=find("dig",at)
+                        for _=1,3 do
+                            if p then break end
+                            task.wait(.1)
+                            if not digging() then return end
+                            p=find("dig",at)
+                        end
+                        if not p then break end
+                        task.wait(.18)
+                        if not digging() then return end
+                        p=find("dig",at)
+                        if not p then break end
+                    end
+                    if hit and not find("dig",at) then
+                        remember(at)
+                        log("觸發後提示消失，本次略過")
+                    else log("未確認消耗，下輪可重試") end
+                else
+                    log("未見提示，下輪再試")
+                    task.wait(.08)
+                end
+            end
+        end
+        if digging() then
+            dry=(#used==before) and dry+1 or 0
+            if dry>=2 then
+                log("連兩輪無新點，等 16 秒確認入帳")
+                for _=1,80 do
+                    if not digging() then return end
+                    task.wait(.2)
+                end
+                if not digging() then return end
+                if rejoin and auto and online and not returned and mainPref then
+                    returned=true
+                    log("本次自動重進一次")
+                    channel:FireServer("rejoin")
+                    return
+                end
+                if returned and rejoin then log("已重進過，停止以免循環") return end
+                dry=0
+            end
+            log("未滿額，略過已處理點")
+            for _=1,8 do
+                if not digging() then return end
+                task.wait(.1)
+            end
+        end
+    end
+end
+local function smelt(id)
+    if sm.start or sm.ready then return end
+    if not bars or not ore or ore<1 then log("尚無可讀取的礦石") return end
+    log("定位熔煉機")
+    local at=Vector3.new(-14.6,-14.5,-118.1)
+    local p=jumpTo(id,"smelt",at,at)
+    if not live(id) or sm.start or sm.ready then return end
+    if not p then log("找不到熔煉提示，請靠近再試") return end
+    hud()
+    if sm.start or sm.ready or not ore or not bars or ore<1 then return end
+    sm={bars=bars,ore=ore}
+    arm(sm,os.clock())
+    log("熔煉前 "..ore.." 礦 / "..bars.." 條")
+    local hit=press(id,p)
+    if live(id) and not hit then log("未見觸發，請手動按熔煉一次") end
+end
+local function portal(id)
+    local kind=home and "out" or "back"
+    local at=home and Vector3.new(195.3,-19.3,-125.2) or Vector3.new(-4.7,1.7,-232.3)
+    local goal=home and Vector3.new(191.90,-16.46,-121.73) or Vector3.new(-3.89,3.87,-226.46)
+    log(home and "前往熔岩傳送門" or "前往黃金獵人傳送門")
+    local p=jumpTo(id,kind,at,goal)
+    if not live(id) then return end
+    if not p then log("未找到指定門，已停止") return end
+    log("嘗試原生傳送提示一次")
+    press(id,p)
+    if live(id) then log("若仍留在原地，請手動確認傳送") end
+end
+local function launch(fn,isGate)
+    busy=true
+    local id=epoch
+    task.spawn(function()
+        local ok,err=pcall(fn,id)
+        if epoch~=id then return end
+        busy=false
+        if isGate then gateOn=false else run=false end
+        if not ok then log("中止 "..tostring(err)) cancel() end
+        paint()
+    end)
+end
+listen(toggle.Activated,function()
+    if not loaded then log("設定讀取中") return end
+    if run then
+        local keep=gateOn
+        cancel()
+        gateOn=keep
+        log("已停止移動，已開始的熔煉仍會監看")
+    elseif not busy then
+        if paused then paused=false sm={} end
+        if home and sm.start then log("等待本輪入帳") return end
+        if not home then rounds,tries=0,0 end
+        run=true
+    end
+    mainPref=run
+    save()
+    paint()
+end)
+listen(gate.Activated,function()
+    if not loaded then return end
+    if gateOn and busy and not run then cancel("已停止前往門口") gatePref=false save() return end
+    gateOn=not gateOn
+    gatePref=gateOn
+    save()
+    if gateOn then log(home and "等入帳或初始 0 礦 20 秒" or "滿 30 才回程（含近身推定）") end
+    paint()
+end)
+log(home and "有礦先開熔煉，出發可另開" or "先開挖礦，回程可另開")
+log("設定分地圖保存；紅色停止也會關閉已存功能")
+local emptySince
+task.spawn(function()
+while gui.Parent do
+    local ok,err=pcall(function()
+        if home then
+            hud()
+            if ore==0 and bars and not sm.start then emptySince=emptySince or os.clock() else emptySince=nil end
+        else observe() end
+        if loaded and not busy and not paused and actor() then
+            if run and (not home or (ore and bars)) then launch(home and smelt or mine,false)
+            elseif gateOn and ((home and (sm.ready or (emptySince and os.clock()-emptySince>20))) or (not home and amount==30)) then
+                launch(portal,true)
+            end
+        end
+        paint()
+    end)
+    if not ok then cancel("錯誤 "..tostring(err)) break end
+    task.wait(.15)
+end
+end)

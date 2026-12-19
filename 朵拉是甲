@@ -1093,6 +1093,9 @@ local EN = {
     ["遊戲"] = "Games",
     ["小遊戲"] = "Mini Games",
     ["拳擊模擬器"] = "Boxing Simulator",
+    ["黃金獵人 2.0"] = "Gold Hunters 2.0",
+    ["黃金獵人 2.0 AFK"] = "Gold Hunters 2.0 AFK",
+    ["請先進入黃金獵人或地面是熔岩"] = "Join Gold Hunters or The Floor Is Lava first",
     ["拳擊模擬器 AFK"] = "Boxing Simulator AFK",
     ["櫻mini game afk"] = "Sakura mini game afk",
     ["翻機器人"] = "Robot Hunt",
@@ -2252,6 +2255,7 @@ do
     -- 「櫻mini game」檔案的 raw 網址（內容是 sakura_afk.lua）
     local SAKURA_AFK_URL = "https://raw.githubusercontent.com/Kai090898/Kai-slap-battles-script/refs/heads/main/%E6%AB%BBmini%20game"
     -- 「拳擊模擬器」檔案的 raw 網址（獨立的拳擊模擬器 AFK 介面）
+    local GOLD_HUNTERS_URL = "https://raw.githubusercontent.com/Kai090898/Kai-script/refs/heads/main/%E9%BB%83%E9%87%91%E7%8D%B5%E4%BA%BA2.0"
     local PUNCH_SIM_URL = "https://raw.githubusercontent.com/Kai090898/Kai-script/refs/heads/main/%E6%8B%B3%E6%93%8A%E6%A8%A1%E6%93%AC%E5%99%A8"
     local loading = false
 
@@ -2294,6 +2298,18 @@ do
         Name = "拳擊模擬器 AFK",
         Callback = function()
             loadExternal(PUNCH_SIM_URL)
+        end,
+    })
+
+    GameTab:CreateSection("黃金獵人 2.0")
+    GameTab:CreateButton({
+        Name = "黃金獵人 2.0 AFK",
+        Callback = function()
+            if game.PlaceId ~= 107175140535005 and game.PlaceId ~= 16446142514 then
+                notify("黃金獵人 2.0", "請先進入黃金獵人或地面是熔岩", 4)
+                return
+            end
+            loadExternal(GOLD_HUNTERS_URL)
         end,
     })
 end
