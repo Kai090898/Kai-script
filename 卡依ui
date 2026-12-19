@@ -395,9 +395,9 @@ do
         guiRef = gui
 
         local vp = workspace.CurrentCamera.ViewportSize
-        local w = math.min(modern and 736 or 520, vp.X - 20)
-        local h = math.min(modern and 478 or 330, vp.Y - 20)
-        local side=modern and (w<500 and 84 or 138) or 104
+        local w = math.min(520, vp.X - 20)
+        local h = math.min(330, vp.Y - 20)
+        local side=modern and (w<450 and 82 or 110) or 104
 
         main = new("CanvasGroup", {
             Name = "Main",
@@ -436,6 +436,7 @@ do
 
         -- 同一時間只有原版背景需要逐幀更新。其他主題按需建立、留在本視窗重用。
         local mode, scenes, shade = "original", {}, nil
+        local petals, sparks, streak, breath = {}, {}, nil, nil
         local sceneHost=modern and new("Frame",{Name="Scenery",Size=UDim2.fromScale(1,1),
             BackgroundTransparency=1,ZIndex=0,BorderSizePixel=0},main)
         local function scenery(key)
@@ -468,11 +469,16 @@ do
             for i=1,(pink and 26 or 84) do
                 local x,y=((i*137)%503)/503,((i*i*29+i*59)%439)/600
                 local d=i%7==0 and 3 or (i%2+1)
-                shape(x,y,d,d,moon,.12+(i%6)*.1,45)
+                local point=shape(x,y,d,d,moon,.12+(i%6)*.1,45)
+                if not pink and i%3==0 then table.insert(sparks,point) end
                 if i%11==0 then
                     shape(x,y,1,10,moon,.32,0)
                     shape(x,y,8,1,moon,.32,0)
                 end
+            end
+            if not pink then
+                streak=shape(.8,.14,56,2,moon,1,-27,1)
+                new("UIGradient",{Transparency=NumberSequence.new(.1,1)},streak)
             end
             for layer=1,2 do
                 for i=0,8 do
@@ -496,7 +502,8 @@ do
                     blossom(v[1],v[2],v[3])
                 end
                 for i=1,21 do
-                    shape(((i*89)%293)/293,((i*43)%197)/197,5,10,petal,.22+(i%4)*.12,25+i*38,4)
+                    local p=shape(((i*89)%293)/293,((i*43)%197)/197,4+i%3,8+i%4,petal,.12+(i%4)*.1,25+i*38,4)
+                    table.insert(petals,p)
                 end
             end
             return sky
@@ -508,6 +515,7 @@ do
             if modern then
                 if bgWanted and (mode=="sakura" or mode=="stars") then scenery(mode) end
                 for key,layer in pairs(scenes) do layer.Visible=bgWanted and key==mode end
+                breath.Visible=bgWanted and mode=="solid"
                 shade.Visible=bgWanted and mode~="solid"
                 shade.BackgroundTransparency=animate and .22 or .62
             else
@@ -515,6 +523,8 @@ do
             end
         end
         if modern then
+            breath=new("Frame",{Name="Breath",Size=UDim2.fromScale(1,1),BackgroundColor3=rgb(99,64,121),
+                BorderSizePixel=0,Visible=false,BackgroundTransparency=.76,ZIndex=0},sceneHost)
             shade=new("Frame",{Size=UDim2.fromScale(1,1),ZIndex=0,BorderSizePixel=0,
                 BackgroundColor3=C.text,BackgroundTransparency=.22},main)
             new("UIGradient",{Rotation=35,Color=ColorSequence.new({
@@ -552,26 +562,26 @@ do
             tween(closeBtn, {TextColor3 = TXT_SUB}, 0.15)
         end)
         new("Frame", {
-            Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 0, modern and 49 or 36),
+            Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 0, modern and 40 or 36),
             BackgroundColor3 = C.stroke, BorderSizePixel = 0,
         }, main)
 
         if modern then
-            titleBar.Size=UDim2.new(1,0,0,49)
-            minBtn.Size=UDim2.fromOffset(40,49)
-            closeBtn.Size=UDim2.fromOffset(40,49)
+            titleBar.Size=UDim2.new(1,0,0,40)
+            minBtn.Size=UDim2.fromOffset(40,40)
+            closeBtn.Size=UDim2.fromOffset(40,40)
             titleLabel.Text="Kai Script"
-            titleLabel.TextSize=21
+            titleLabel.TextSize=18
             titleLabel.Position=UDim2.fromOffset(54,0)
-            titleLabel.Size=UDim2.fromOffset(119,49)
-            local ver=new("TextLabel",{Size=UDim2.fromOffset(38,49),Position=UDim2.fromOffset(164,1),
+            titleLabel.Size=UDim2.fromOffset(119,40)
+            local ver=new("TextLabel",{Size=UDim2.fromOffset(38,40),Position=UDim2.fromOffset(149,1),
                 Text="2.0",TextColor3=lilac,TextSize=15,Font=FONT,BackgroundTransparency=1},titleBar)
             -- Four folded wings, drawn without an external icon dependency.
             for _,sign in ipairs({-1,1}) do
                 for i=1,2 do
                     local wing=new("Frame",{AnchorPoint=Vector2.new(.5,.5),BorderSizePixel=0,
                         Size=UDim2.fromOffset(i==1 and 12 or 9,i==1 and 18 or 12),
-                        Rotation=sign*(i==1 and 36 or -28),Position=UDim2.fromOffset(29+sign*(i==1 and 8 or 5),i==1 and 20 or 31),
+                        Rotation=sign*(i==1 and 36 or -28),Position=UDim2.fromOffset(29+sign*(i==1 and 8 or 5),i==1 and 16 or 27),
                         BackgroundColor3=C.text},titleBar)
                     round(wing,3)
                     new("UIGradient",{Rotation=115,Color=ColorSequence.new(i==1 and rgb(255,192,219) or rose,rgb(193,90,167))},wing)
@@ -587,9 +597,9 @@ do
             BackgroundTransparency = 1,
         }, main)
 
-        if modern then body.Position=UDim2.fromOffset(0,50) body.Size=UDim2.new(1,0,1,-50) end
+        if modern then body.Position=UDim2.fromOffset(0,41) body.Size=UDim2.new(1,0,1,-41) end
         local tabList = new("ScrollingFrame", {
-            Size = UDim2.new(0, side, 1, modern and -36 or 0),
+            Size = UDim2.new(0, side, 1, modern and -30 or 0),
             Active = true,
             BackgroundColor3 = C.bg, BorderSizePixel = 0,
             ScrollBarThickness = 0,
@@ -597,10 +607,10 @@ do
             CanvasSize = UDim2.new(0, 0, 0, 0),
         }, body)
         if modern then tabList.BackgroundTransparency=.68 else glassify(tabList, 1) end
-        new("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, tabList)
+        new("UIListLayout", {Padding = UDim.new(0, modern and 3 or 4), SortOrder = Enum.SortOrder.LayoutOrder}, tabList)
         new("UIPadding", {
-            PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8),
-            PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8),
+            PaddingTop = UDim.new(0, modern and 6 or 8), PaddingBottom = UDim.new(0, modern and 6 or 8),
+            PaddingLeft = UDim.new(0, modern and 5 or 8), PaddingRight = UDim.new(0, modern and 5 or 8),
         }, tabList)
 
         new("Frame", {
@@ -609,7 +619,7 @@ do
         }, body)
 
         local pages = new("Frame", {
-            Size = UDim2.new(1,-side-1,1,modern and -54 or 0), Position = UDim2.fromOffset(side+1,modern and 54 or 0),
+            Size = UDim2.new(1,-side-1,1,modern and -43 or 0), Position = UDim2.fromOffset(side+1,modern and 43 or 0),
             BackgroundTransparency = 1,
         }, body)
 
@@ -723,7 +733,7 @@ do
         if modern then
             track(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
                 local size=workspace.CurrentCamera.ViewportSize
-                main.Size=UDim2.fromOffset(math.min(736,size.X-20),math.min(478,size.Y-20))
+                main.Size=UDim2.fromOffset(math.min(520,size.X-20),math.min(330,size.Y-20))
                 main.Position=UDim2.fromScale(.5,.5)
                 float.Position=cfg.FloatPosition or UDim2.new(0,10,.4,0)
             end))
@@ -838,11 +848,11 @@ do
             local holder=new("Frame",{Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,
                 BackgroundTransparency=1,LayoutOrder=index},tab.page)
             row.Parent=holder
-            row.Size=UDim2.new(1,-40,0,kind=="menu" and 0 or 48)
+            row.Size=UDim2.new(1,-40,0,kind=="menu" and 0 or 42)
             row.BorderSizePixel=0
             local corners=row:FindFirstChildOfClass("UICorner")
             if corners then corners.CornerRadius=UDim.new(0,10) end
-            local star=new("TextButton",{Size=UDim2.fromOffset(38,46),Position=UDim2.new(1,-38,0,1),
+            local star=new("TextButton",{Size=UDim2.fromOffset(38,40),Position=UDim2.new(1,-38,0,1),
                 TextSize=23,Font=FONT,BackgroundTransparency=1,AutoButtonColor=false},holder)
             local it={owner=tab,id=id,holder=holder,title=title,section=section,index=index,order=#items+1}
             table.insert(items,it)
@@ -871,8 +881,8 @@ do
                     if type(t)=="table" then stars=t end
                 end
             end)
-            heading=textNode(body,"",20,UDim2.fromOffset(side+13,0),UDim2.new(.52,-side*.52-19,0,54))
-            local field=new("Frame",{Size=UDim2.new(.48,-side*.48-12,0,34),Position=UDim2.new(.52,side*.48,0,10),
+            heading=textNode(body,"",17,UDim2.fromOffset(side+13,0),UDim2.new(.52,-side*.52-19,0,43))
+            local field=new("Frame",{Size=UDim2.new(.48,-side*.48-12,0,32),Position=UDim2.new(.52,side*.48,0,6),
                 BackgroundColor3=C.bg,BackgroundTransparency=.22,BorderSizePixel=0},body)
             round(field,9)
             outline(field)
@@ -882,11 +892,40 @@ do
             clear=new("TextButton",{Size=UDim2.fromOffset(34,34),Position=UDim2.new(1,-34,0,0),
                 BackgroundTransparency=1,Text="×",TextSize=21,Font=FONT,TextColor3=rose,Visible=false},field)
             clear.Activated:Connect(function() search.Text="" end)
-            local fps=textNode(body,"— FPS",12,UDim2.new(0,29,1,-34),UDim2.fromOffset(side-32,30),TXT_SUB)
-            round(new("Frame",{Position=UDim2.new(0,15,1,-23),Size=UDim2.fromOffset(7,7),BorderSizePixel=0,
+            local fps=textNode(body,"— FPS",12,UDim2.new(0,24,1,-30),UDim2.fromOffset(side-32,30),TXT_SUB)
+            round(new("Frame",{Position=UDim2.new(0,11,1,-19),Size=UDim2.fromOffset(7,7),BorderSizePixel=0,
                 BackgroundColor3=Color3.fromRGB(133,232,180)},body),4)
+            -- Reuse the FPS connection; no per-particle tasks or new frames during playback.
+            local elapsed,budget=0,0
+            local function animateScene(dt)
+                if not shown or not bgWanted or mode=="original" then return end
+                budget=budget+dt
+                if budget<1/24 then return end
+                elapsed=elapsed+math.min(budget,.15)
+                budget=0
+                if mode=="sakura" then
+                    for i,p in ipairs(petals) do
+                        local y=(i*.381966+elapsed*(.066+.009*(i%6)))%1
+                        local x=(i*.61803+.12*y+.032*math.sin(i*1.3+elapsed*.94))%1
+                        p.Position=UDim2.fromScale(x,1.1*y-.05)
+                        p.Rotation=25+i*38+elapsed*(14+i%6*4)+21*math.sin(elapsed+i)
+                    end
+                elseif mode=="stars" then
+                    for i,p in ipairs(sparks) do
+                        p.BackgroundTransparency=.43+.38*math.sin(elapsed*(1+i%5*.32)+i*2.4)
+                    end
+                    local f=(elapsed%6.8)/1.6
+                    if f<1 then
+                        streak.Position=UDim2.fromScale(.92-.57*f,.09+.45*f)
+                        streak.BackgroundTransparency=1-.9*math.sin(math.pi*f)
+                    elseif streak.BackgroundTransparency~=1 then streak.BackgroundTransparency=1 end
+                elseif mode=="solid" then
+                    breath.BackgroundTransparency=.74+.17*math.cos(elapsed*.85)
+                end
+            end
             local dtSum,frames=0,0
             track(game:GetService("RunService").RenderStepped:Connect(function(dt)
+                animateScene(dt)
                 dtSum=dtSum+dt
                 frames=frames+1
                 if dtSum>=1 then
@@ -965,18 +1004,18 @@ do
 
             local tab = {btn=btn,page=page,bar=bar,key=name}
             if modern then
-                btn.Size=UDim2.new(1,0,0,43)
+                btn.Size=UDim2.new(1,0,0,32)
                 btn.BackgroundColor3=rose
-                btn.TextSize=side>100 and 15 or 13
+                btn.TextSize=13
                 bar.BackgroundColor3=rose
                 if side>100 then
                     local icons={"⌂","★","◎","✦","◇","▶","⚙"}
-                    local icon=textNode(btn,icons[tabOrder] or "·",18,UDim2.fromOffset(10,0),UDim2.fromOffset(22,43),lilac)
+                    local icon=textNode(btn,icons[tabOrder] or "·",15,UDim2.fromOffset(10,0),UDim2.fromOffset(22,32),lilac)
                     icon.TextXAlignment=Enum.TextXAlignment.Center
-                    new("UIPadding",{PaddingLeft=UDim.new(0,36)},btn)
+                    new("UIPadding",{PaddingLeft=UDim.new(0,30)},btn)
                     btn.TextXAlignment=Enum.TextXAlignment.Left
-                    icon.Position=UDim2.fromOffset(-29,0)
-                    bar.Position=UDim2.new(0,-33,.5,0)
+                    icon.Position=UDim2.fromOffset(-26,0)
+                    bar.Position=UDim2.new(0,-28,.5,0)
                 end
             end
             table.insert(tabs, tab)
@@ -1023,7 +1062,7 @@ do
                 if modern then
                     secLabel.TextSize=14
                     secLabel.TextColor3=lilac
-                    secLabel.Size=UDim2.new(1,0,0,28)
+                    secLabel.Size=UDim2.new(1,0,0,22)
                 end
                 local sec = {}
                 function sec:SetName(t)
@@ -1052,7 +1091,7 @@ do
                     if tab.key=="遊戲" and w>480 then
                         b.BackgroundColor3=rgb(96,57,100)
                         b.Font=FONT_B
-                        local play=textNode(b,"▶",17,UDim2.fromOffset(15,0),UDim2.fromOffset(28,48),rose)
+                        local play=textNode(b,"▶",17,UDim2.fromOffset(15,0),UDim2.fromOffset(28,42),rose)
                     end
                 end
                 b.MouseEnter:Connect(function() hoverOn(b) end)
@@ -1156,7 +1195,7 @@ do
                 round(box, 5)
                 outline(box)
                 if modern then
-                    box.Size=UDim2.fromOffset(112,34)
+                    box.Size=UDim2.fromOffset(112,32)
                     box.PlaceholderColor3=TXT_SUB
                     box.TextSize=14
                     if o.ReadValue then box.Text=tostring(o.ReadValue()) end
@@ -1220,7 +1259,7 @@ do
                 }, holder)
                 local nameLbl = label(head, o.Name, UDim2.new(1, -150, 1, 0), UDim2.new(0, 12, 0, 0))
                 local used=attach(tab,holder,nameLbl,o,section,"menu")
-                if modern then head.Size=UDim2.new(1,0,0,48) end
+                if modern then head.Size=UDim2.new(1,0,0,42) end
                 local valueLabel = new("TextLabel", {
                     AnchorPoint = Vector2.new(1, 0.5),
                     Position = UDim2.new(1, -28, 0.5, 0),
