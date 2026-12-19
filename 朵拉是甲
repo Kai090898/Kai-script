@@ -1045,6 +1045,7 @@ end
 -- ========== 介面 ==========
 local Window = UI:CreateWindow({
     Name = "卡依腳本",
+    Theme = "kai2",
 })
 
 -- 動態背景（圖片放在 GitHub：kai_bg.png，12 幀拼成 3 欄 x 4 列）
@@ -1052,7 +1053,7 @@ local Window = UI:CreateWindow({
 do
     local ok, err = pcall(function()
         Window:SetBackgroundGif({
-            Url = "https://raw.githubusercontent.com/Kai090898/Kai-slap-battles-script/refs/heads/main/kai_bg.png",
+            Url = "https://raw.githubusercontent.com/Kai090898/Kai-script/refs/heads/main/kai_bg.png",
             CacheName = "KaiUI_bg_v1.png",
             Frames = 12,
             Cols = 3,
@@ -1208,6 +1209,7 @@ local function applyLang()
             end
         end)
     end
+    if Window.SetLanguage then Window:SetLanguage(useEnglish) end
 end
 
 -- 包裝建立函式：之後建立的每個項目都會自動登記，方便切換語言
@@ -1376,6 +1378,7 @@ regDropdown("clickUnit", dUnit, function() return unit end, function(v)
 end)
 
 local iInterval = Tab:CreateInput({
+    ReadValue = function() return value end,
     Name = "點擊間隔（輸入數字）",
     PlaceholderText = "例如 100 或 0.5",
     Callback = function(text)
@@ -1418,6 +1421,7 @@ local tSpeed = ModTab:CreateToggle({
 regToggle("speedOn", tSpeed, function() return speedOn end)
 
 local iSpeed = ModTab:CreateInput({
+    ReadValue = function() return speedVal end,
     Name = "速度（輸入數字）",
     PlaceholderText = "預設 16，例如 50",
     Callback = function(text)
@@ -1457,6 +1461,7 @@ local tJump = ModTab:CreateToggle({
 regToggle("jumpOn", tJump, function() return jumpOn end)
 
 local iJump = ModTab:CreateInput({
+    ReadValue = function() return jumpVal end,
     Name = "跳躍力（輸入數字）",
     PlaceholderText = "預設 50，例如 100",
     Callback = function(text)
@@ -1554,6 +1559,7 @@ local tBright = ModTab:CreateToggle({
 regToggle("brightOn", tBright, function() return brightOn end)
 
 local iBright = ModTab:CreateInput({
+    ReadValue = function() return brightVal end,
     Name = "亮度（輸入數字）",
     PlaceholderText = "例如 2，越大越亮",
     Callback = function(text)
@@ -1612,6 +1618,7 @@ local tFov = ModTab:CreateToggle({
 regToggle("fovOn", tFov, function() return fovOn end)
 
 local iFov = ModTab:CreateInput({
+    ReadValue = function() return fovVal end,
     Name = "視野（輸入數字）",
     PlaceholderText = "預設 70，範圍 1~120",
     Callback = function(text)
@@ -1656,6 +1663,7 @@ local tFly = ModTab:CreateToggle({
 regToggle("flyOn", tFly, function() return flyOn end)
 
 local iFly = ModTab:CreateInput({
+    ReadValue = function() return flyVal end,
     Name = "飛行速度（輸入數字）",
     PlaceholderText = "例如 50",
     Callback = function(text)
@@ -1722,6 +1730,7 @@ local tGrav = ModTab:CreateToggle({
 regToggle("gravOn", tGrav, function() return gravOn end)
 
 local iGrav = ModTab:CreateInput({
+    ReadValue = function() return gravVal end,
     Name = "重力（輸入數字）",
     PlaceholderText = "預設 196.2，越小越輕",
     Callback = function(text)
@@ -2453,4 +2462,5 @@ if cfg and cfg.settings and cfg.settings.autoload == true then
     loadConfig(true)
 end
 
-notify("卡依腳本", "載入完成，請先在介面中開啟需要的功能", 4)
+if Window.SetLanguage then Window:SetLanguage(useEnglish) end
+notify("Kai Script 2.0", useEnglish and "Ready" or "載入完成", 2)

@@ -1,5 +1,5 @@
 -- ====================================================================
---  卡依介面庫（純黑）— 用法：local UI = loadstring(game:HttpGet("網址"))()
+--  卡依介面庫 2.0（Theme="kai2" 啟用新版）— 用法：local UI = loadstring(game:HttpGet("網址"))()
 -- ====================================================================
 do
     local UIS = game:GetService("UserInputService")
@@ -29,6 +29,8 @@ do
 
     local function applyTheme(name)
         theme = (name == "black") and "black" or "glass"
+        C.bg,C.panel,C.item=Color3.fromRGB(0,0,0),Color3.fromRGB(8,8,8),Color3.fromRGB(16,16,16)
+        C.stroke,C.off=Color3.fromRGB(42,42,42),Color3.fromRGB(55,55,55)
         if theme == "black" then
             C.sub = Color3.fromRGB(140, 140, 140)
             GLASS, GLASS_T, GLASS_HOVER_T = C.item, 0, 0
@@ -72,6 +74,10 @@ do
     end
 
     local function glassOutline(o)
+        if theme == "kai2" then
+            new("UIStroke",{Color=Color3.fromRGB(235,191,244),Transparency=.78,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},o)
+            return
+        end
         if theme == "black" then
             outline(o)
             return
@@ -234,7 +240,7 @@ do
             GroupTransparency = 1,
         }, slot)
         round(card, 8)
-        outline(card, Color3.fromRGB(70, 70, 70))
+        outline(card, theme=="kai2" and C.stroke or Color3.fromRGB(70, 70, 70))
         new("UIPadding", {
             PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8),
             PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10),
@@ -254,7 +260,7 @@ do
         }, card)
         local bar = new("Frame", {
             Size = UDim2.new(1, 0, 0, 2),
-            BackgroundColor3 = C.text, BorderSizePixel = 0, LayoutOrder = 3,
+            BackgroundColor3 = theme=="kai2" and Color3.fromRGB(255,144,198) or C.text, BorderSizePixel = 0, LayoutOrder = 3,
         }, card)
 
         -- 進場
@@ -361,7 +367,19 @@ do
     -- ---------- 視窗 ----------
     function lib:CreateWindow(cfg)
         -- 可以同時開第二個獨立的視窗：GuiName、FloatText、FloatPosition、PositionOffset、DisplayOrder
+        local modern=cfg.Theme=="kai2"
+        local rgb=Color3.fromRGB
+        local rose,lilac=rgb(255,144,198),rgb(222,185,255)
         applyTheme(cfg.Theme)
+        if modern then
+            theme="kai2"
+            C.bg,C.panel,C.item=rgb(27,20,43),rgb(45,32,63),rgb(55,41,72)
+            C.stroke,C.off,C.sub=rgb(120,94,137),rgb(107,98,124),rgb(222,210,235)
+            GLASS,GLASS_T,GLASS_HOVER_T=C.item,.36,.14
+            TXT,TXT_SUB=rgb(255,250,255),C.sub
+            TITLE_C,TITLE_T=C.panel,.22
+            TAB_SEL_T,STROKE_T=.67,1
+        end
         local guiName = cfg.GuiName or "KaiUI"
         cleanup(guiName)
         closed = false
@@ -377,8 +395,9 @@ do
         guiRef = gui
 
         local vp = workspace.CurrentCamera.ViewportSize
-        local w = math.min(520, vp.X - 20)
-        local h = math.min(330, vp.Y - 20)
+        local w = math.min(modern and 736 or 520, vp.X - 20)
+        local h = math.min(modern and 478 or 330, vp.Y - 20)
+        local side=modern and (w<500 and 84 or 138) or 104
 
         main = new("CanvasGroup", {
             Name = "Main",
@@ -391,8 +410,9 @@ do
             GroupTransparency = 1,
             Active = true,
         }, gui)
-        round(main, 10)
-        outline(main, Color3.fromRGB(60, 60, 60))
+        if modern then main.Position=UDim2.fromScale(.5,.5) end
+        round(main, modern and 17 or 10)
+        outline(main, modern and rgb(190,139,186) or Color3.fromRGB(60, 60, 60))
         new("UIScale", {Name = "WinScale", Scale = 0.9}, main)
 
         -- 動態背景（鋪滿整個視窗，放在最底層；兩層圖片互相淡入淡出，畫面更連貫）
@@ -414,6 +434,13 @@ do
         local bgImg2 = makeBg("BgGif2")
         local bgLoaded, bgWanted = false, true
 
+        if modern then
+            local shade=new("Frame",{Size=UDim2.fromScale(1,1),ZIndex=0,BorderSizePixel=0,
+                BackgroundColor3=C.text,BackgroundTransparency=.22},main)
+            new("UIGradient",{Rotation=35,Color=ColorSequence.new({
+                ColorSequenceKeypoint.new(0,rgb(73,42,80)), ColorSequenceKeypoint.new(.52,C.bg),
+                ColorSequenceKeypoint.new(1,rgb(54,40,84))})},shade)
+        end
         -- 標題列
         local titleBar = new("Frame", {
             Size = UDim2.new(1, 0, 0, 36),
@@ -445,10 +472,32 @@ do
             tween(closeBtn, {TextColor3 = TXT_SUB}, 0.15)
         end)
         new("Frame", {
-            Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 0, 36),
+            Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 0, modern and 49 or 36),
             BackgroundColor3 = C.stroke, BorderSizePixel = 0,
         }, main)
 
+        if modern then
+            titleBar.Size=UDim2.new(1,0,0,49)
+            minBtn.Size=UDim2.fromOffset(40,49)
+            closeBtn.Size=UDim2.fromOffset(40,49)
+            titleLabel.Text="Kai Script"
+            titleLabel.TextSize=21
+            titleLabel.Position=UDim2.fromOffset(54,0)
+            titleLabel.Size=UDim2.fromOffset(119,49)
+            local ver=new("TextLabel",{Size=UDim2.fromOffset(38,49),Position=UDim2.fromOffset(164,1),
+                Text="2.0",TextColor3=lilac,TextSize=15,Font=FONT,BackgroundTransparency=1},titleBar)
+            -- Four folded wings, drawn without an external icon dependency.
+            for _,sign in ipairs({-1,1}) do
+                for i=1,2 do
+                    local wing=new("Frame",{AnchorPoint=Vector2.new(.5,.5),BorderSizePixel=0,
+                        Size=UDim2.fromOffset(i==1 and 12 or 9,i==1 and 18 or 12),
+                        Rotation=sign*(i==1 and 36 or -28),Position=UDim2.fromOffset(29+sign*(i==1 and 8 or 5),i==1 and 20 or 31),
+                        BackgroundColor3=C.text},titleBar)
+                    round(wing,3)
+                    new("UIGradient",{Rotation=115,Color=ColorSequence.new(i==1 and rgb(255,192,219) or rose,rgb(193,90,167))},wing)
+                end
+            end
+        end
         pressFx(minBtn, 0.85)
         pressFx(closeBtn, 0.85)
 
@@ -458,15 +507,16 @@ do
             BackgroundTransparency = 1,
         }, main)
 
+        if modern then body.Position=UDim2.fromOffset(0,50) body.Size=UDim2.new(1,0,1,-50) end
         local tabList = new("ScrollingFrame", {
-            Size = UDim2.new(0, 104, 1, 0),
+            Size = UDim2.new(0, side, 1, modern and -36 or 0),
             Active = true,
             BackgroundColor3 = C.bg, BorderSizePixel = 0,
             ScrollBarThickness = 0,
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             CanvasSize = UDim2.new(0, 0, 0, 0),
         }, body)
-        glassify(tabList, 1)
+        if modern then tabList.BackgroundTransparency=.68 else glassify(tabList, 1) end
         new("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, tabList)
         new("UIPadding", {
             PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8),
@@ -474,12 +524,12 @@ do
         }, tabList)
 
         new("Frame", {
-            Size = UDim2.new(0, 1, 1, 0), Position = UDim2.new(0, 104, 0, 0),
+            Size = UDim2.new(0, 1, 1, 0), Position = UDim2.new(0,side,0,0),
             BackgroundColor3 = C.stroke, BorderSizePixel = 0,
         }, body)
 
         local pages = new("Frame", {
-            Size = UDim2.new(1, -105, 1, 0), Position = UDim2.new(0, 105, 0, 0),
+            Size = UDim2.new(1,-side-1,1,modern and -54 or 0), Position = UDim2.fromOffset(side+1,modern and 54 or 0),
             BackgroundTransparency = 1,
         }, body)
 
@@ -496,6 +546,10 @@ do
             SortOrder = Enum.SortOrder.LayoutOrder,
             HorizontalAlignment = Enum.HorizontalAlignment.Center,
         }, notifyHolder)
+        if modern then
+            notifyHolder.AnchorPoint=Vector2.new(1,0)
+            notifyHolder.Position=UDim2.new(1,-14,0,14)
+        end
 
         -- 浮動小按鈕（載入後一直顯示，點一下開關選單）
         float = new("TextButton", {
@@ -507,7 +561,7 @@ do
             AutoButtonColor = false, Visible = true,
         }, gui)
         round(float, 22)
-        outline(float, Color3.fromRGB(90, 90, 90))
+        outline(float, modern and rose or Color3.fromRGB(90, 90, 90))
         pressFx(float, 0.88)
 
         minBtn.Activated:Connect(function()
@@ -566,6 +620,16 @@ do
                     moved = true
                 end
                 if moved or not isFloat then
+                    if modern then
+                        local screen=workspace.CurrentCamera.ViewportSize
+                        local half=isFloat and Vector2.new(0,0) or dragTarget.AbsoluteSize/2
+                        local base=Vector2.new(startPos.X.Scale*screen.X+startPos.X.Offset,startPos.Y.Scale*screen.Y+startPos.Y.Offset)
+                        local goal=base+d
+                        local lim=screen-dragTarget.AbsoluteSize+half
+                        dragTarget.Position=UDim2.fromOffset(math.clamp(goal.X,half.X,math.max(half.X,lim.X)),
+                            math.clamp(goal.Y,half.Y,math.max(half.Y,lim.Y)))
+                        return
+                    end
                     dragTarget.Position = UDim2.new(
                         startPos.X.Scale, startPos.X.Offset + d.X,
                         startPos.Y.Scale, startPos.Y.Offset + d.Y
@@ -576,7 +640,16 @@ do
 
         -- ---------- 分頁 ----------
         local Window = {}
+        if modern then
+            track(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+                local size=workspace.CurrentCamera.ViewportSize
+                main.Size=UDim2.fromOffset(math.min(736,size.X-20),math.min(478,size.Y-20))
+                main.Position=UDim2.fromScale(.5,.5)
+                float.Position=cfg.FloatPosition or UDim2.new(0,10,.4,0)
+            end))
+        end
         function Window:SetTitle(text)
+            if modern then return end
             titleLabel.Text = tostring(text)
         end
 
@@ -653,7 +726,100 @@ do
         local tabOrder = 0
 
         local current
+        -- Kai 2.0: all views share the original controls and their callbacks.
+        local items, stars, recent = {}, {}, {}
+        local home, favorites, heading, search, clear, empty, profile, hint
+        local refresh, english, switching = nil, false, false
+        local pref = "KaiUI2_" .. tostring(Players.LocalPlayer.UserId) .. ".json"
+        local json = game:GetService("HttpService")
+        local function tr(zh,en) return english and en or zh end
+        local function saveStars()
+            if not pcall(function() writefile(pref, json:JSONEncode(stars)) end) then
+                lib:Notify({Title=tr("收藏","Favorites"),Content=tr("本次連線有效，無法寫入檔案","Session only. File storage unavailable.")})
+            end
+        end
+        local function textNode(parent,txt,size,pos,dim,color)
+            return new("TextLabel",{Text=txt,Font=FONT_B,TextSize=size,TextColor3=color or TXT,
+                Position=pos,Size=dim,TextXAlignment=Enum.TextXAlignment.Left,
+                TextTruncate=Enum.TextTruncate.AtEnd,BackgroundTransparency=1},parent)
+        end
+        local function focusRing(box)
+            local edge=box:FindFirstChildOfClass("UIStroke")
+            if not edge then return end
+            box.Focused:Connect(function() tween(edge,{Color=rose,Thickness=1.6}) end)
+            box.FocusLost:Connect(function() tween(edge,{Color=C.stroke,Thickness=1}) end)
+        end
+        local function attach(tab,row,title,o,section,kind)
+            if not modern then return function() end end
+            local id=tab.key.."/"..kind.."/"..o.Name
+            local index=row.LayoutOrder
+            local holder=new("Frame",{Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,
+                BackgroundTransparency=1,LayoutOrder=index},tab.page)
+            row.Parent=holder
+            row.Size=UDim2.new(1,-40,0,kind=="menu" and 0 or 48)
+            row.BorderSizePixel=0
+            local corners=row:FindFirstChildOfClass("UICorner")
+            if corners then corners.CornerRadius=UDim.new(0,10) end
+            local star=new("TextButton",{Size=UDim2.fromOffset(38,46),Position=UDim2.new(1,-38,0,1),
+                TextSize=23,Font=FONT,BackgroundTransparency=1,AutoButtonColor=false},holder)
+            local it={owner=tab,id=id,holder=holder,title=title,section=section,index=index,order=#items+1}
+            table.insert(items,it)
+            local function mark()
+                star.Text=stars[id] and "★" or "☆"
+                star.TextColor3=stars[id] and rose or TXT_SUB
+            end
+            mark()
+            pressFx(star,.86)
+            star.Activated:Connect(function()
+                stars[id]=not stars[id] or nil
+                mark()
+                refresh()
+                saveStars()
+            end)
+            return function()
+                for i=#recent,1,-1 do if recent[i]==it then table.remove(recent,i) end end
+                table.insert(recent,1,it)
+                if #recent>6 then table.remove(recent) end
+            end
+        end
+        if modern then
+            pcall(function()
+                if isfile(pref) then
+                    local t=json:JSONDecode(readfile(pref))
+                    if type(t)=="table" then stars=t end
+                end
+            end)
+            heading=textNode(body,"",20,UDim2.fromOffset(side+13,0),UDim2.new(.52,-side*.52-19,0,54))
+            local field=new("Frame",{Size=UDim2.new(.48,-side*.48-12,0,34),Position=UDim2.new(.52,side*.48,0,10),
+                BackgroundColor3=C.bg,BackgroundTransparency=.22,BorderSizePixel=0},body)
+            round(field,9)
+            outline(field)
+            search=new("TextBox",{Size=UDim2.new(1,-42,1,0),Position=UDim2.fromOffset(10,0),
+                Text="",ClearTextOnFocus=false,PlaceholderText="搜尋功能",PlaceholderColor3=TXT_SUB,
+                TextColor3=TXT,Font=FONT,TextSize=14,BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left},field)
+            clear=new("TextButton",{Size=UDim2.fromOffset(34,34),Position=UDim2.new(1,-34,0,0),
+                BackgroundTransparency=1,Text="×",TextSize=21,Font=FONT,TextColor3=rose,Visible=false},field)
+            clear.Activated:Connect(function() search.Text="" end)
+            local fps=textNode(body,"— FPS",12,UDim2.new(0,29,1,-34),UDim2.fromOffset(side-32,30),TXT_SUB)
+            round(new("Frame",{Position=UDim2.new(0,15,1,-23),Size=UDim2.fromOffset(7,7),BorderSizePixel=0,
+                BackgroundColor3=Color3.fromRGB(133,232,180)},body),4)
+            local dtSum,frames=0,0
+            track(game:GetService("RunService").RenderStepped:Connect(function(dt)
+                dtSum=dtSum+dt
+                frames=frames+1
+                if dtSum>=1 then
+                    if shown then fps.Text=math.floor(frames/dtSum+.5).." FPS" end
+                    frames,dtSum=0,0
+                end
+            end))
+        end
         local function selectTab(t, animate)
+            if modern then
+                switching=true
+                search.Text=""
+                switching=false
+                if current==t and refresh then refresh() return end
+            end
             if current == t then
                 return
             end
@@ -677,6 +843,7 @@ do
                     x.page.Visible = false
                 end
             end
+            if refresh then refresh() end
         end
 
         function Window:CreateTab(name)
@@ -714,7 +881,22 @@ do
                 PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 10),
             }, page)
 
-            local tab = {btn = btn, page = page, bar = bar}
+            local tab = {btn=btn,page=page,bar=bar,key=name}
+            if modern then
+                btn.Size=UDim2.new(1,0,0,43)
+                btn.BackgroundColor3=rose
+                btn.TextSize=side>100 and 15 or 13
+                bar.BackgroundColor3=rose
+                if side>100 then
+                    local icons={"⌂","★","◎","✦","◇","▶","⚙"}
+                    local icon=textNode(btn,icons[tabOrder] or "·",18,UDim2.fromOffset(10,0),UDim2.fromOffset(22,43),lilac)
+                    icon.TextXAlignment=Enum.TextXAlignment.Center
+                    new("UIPadding",{PaddingLeft=UDim.new(0,36)},btn)
+                    btn.TextXAlignment=Enum.TextXAlignment.Left
+                    icon.Position=UDim2.fromOffset(-29,0)
+                    bar.Position=UDim2.new(0,-33,.5,0)
+                end
+            end
             table.insert(tabs, tab)
             btn.Activated:Connect(function()
                 selectTab(tab, true)
@@ -727,6 +909,7 @@ do
             function Tab:SetName(text)
                 btn.Text = tostring(text)
             end
+            local section
             local order = 0
             local function nextOrder()
                 order += 1
@@ -737,7 +920,7 @@ do
                 return new("TextLabel", {
                     Size = size, Position = pos or UDim2.new(0, 0, 0, 0),
                     BackgroundTransparency = 1, Text = text,
-                    Font = FONT, TextSize = 13, TextColor3 = TXT,
+                    Font = FONT, TextSize = modern and 14 or 13, TextColor3 = TXT,
                     TextStrokeColor3 = STROKE_C, TextStrokeTransparency = STROKE_T,
                     TextXAlignment = align or Enum.TextXAlignment.Left,
                     TextWrapped = true,
@@ -754,6 +937,12 @@ do
                     TextXAlignment = Enum.TextXAlignment.Left,
                     LayoutOrder = nextOrder(),
                 }, page)
+                section=secLabel
+                if modern then
+                    secLabel.TextSize=14
+                    secLabel.TextColor3=lilac
+                    secLabel.Size=UDim2.new(1,0,0,28)
+                end
                 local sec = {}
                 function sec:SetName(t)
                     secLabel.Text = string.upper(tostring(t))
@@ -766,7 +955,7 @@ do
                 local b = new("TextButton", {
                     Size = UDim2.new(1, 0, 0, 38),
                     BackgroundColor3 = GLASS, BackgroundTransparency = GLASS_T, AutoButtonColor = false,
-                    Text = o.Name, Font = FONT, TextSize = 13, TextColor3 = TXT,
+                    Text = o.Name, Font = FONT, TextSize = modern and 14 or 13, TextColor3 = TXT,
                     TextStrokeColor3 = STROKE_C, TextStrokeTransparency = STROKE_T,
 
                     LayoutOrder = nextOrder(),
@@ -774,9 +963,20 @@ do
                 round(b, 6)
                 glassOutline(b)
                 pressFx(b, 0.97)
+                local used=attach(tab,b,b,o,section,"button")
+                if modern then
+                    b.TextSize=14
+                    b.TextWrapped=true
+                    if tab.key=="遊戲" and w>480 then
+                        b.BackgroundColor3=rgb(96,57,100)
+                        b.Font=FONT_B
+                        local play=textNode(b,"▶",17,UDim2.fromOffset(15,0),UDim2.fromOffset(28,48),rose)
+                    end
+                end
                 b.MouseEnter:Connect(function() hoverOn(b) end)
                 b.MouseLeave:Connect(function() hoverOff(b) end)
                 b.Activated:Connect(function()
+                    used()
                     pressFlash(b)
                     safe(o.Callback)
                 end)
@@ -800,6 +1000,7 @@ do
                 pressFx(row, 0.98)
                 local nameLbl = label(row, o.Name, UDim2.new(1, -66, 1, 0), UDim2.new(0, 12, 0, 0))
 
+                local used=attach(tab,row,nameLbl,o,section,"toggle")
                 local pill = new("Frame", {
                     AnchorPoint = Vector2.new(1, 0.5),
                     Position = UDim2.new(1, -12, 0.5, 0),
@@ -817,8 +1018,8 @@ do
 
                 local function render()
                     if state then
-                        tween(pill, {BackgroundColor3 = C.text}, 0.2)
-                        tween(knob, {Position = UDim2.new(1, -17, 0.5, 0), BackgroundColor3 = C.bg}, 0.28,
+                        tween(pill, {BackgroundColor3 = modern and rose or C.text}, 0.2)
+                        tween(knob, {Position = UDim2.new(1, -17, 0.5, 0), BackgroundColor3 = modern and C.text or C.bg}, 0.28,
                             Enum.EasingStyle.Back, Enum.EasingDirection.Out)
                     else
                         tween(pill, {BackgroundColor3 = C.off}, 0.2)
@@ -831,6 +1032,7 @@ do
                 row.MouseEnter:Connect(function() hoverOn(row) end)
                 row.MouseLeave:Connect(function() hoverOff(row) end)
                 row.Activated:Connect(function()
+                    used()
                     state = not state
                     render()
                     safe(o.Callback, state)
@@ -858,6 +1060,7 @@ do
                 glassOutline(row)
                 local nameLbl = label(row, o.Name, UDim2.new(1, -134, 1, 0), UDim2.new(0, 12, 0, 0))
 
+                local used=attach(tab,row,nameLbl,o,section,"input")
                 local box = new("TextBox", {
                     AnchorPoint = Vector2.new(1, 0.5),
                     Position = UDim2.new(1, -8, 0.5, 0),
@@ -870,10 +1073,28 @@ do
                 }, row)
                 round(box, 5)
                 outline(box)
+                if modern then
+                    box.Size=UDim2.fromOffset(112,34)
+                    box.PlaceholderColor3=TXT_SUB
+                    box.TextSize=14
+                    if o.ReadValue then box.Text=tostring(o.ReadValue()) end
+                    focusRing(box)
+                end
 
                 -- 輸入完（按 Enter 或點到別處）就套用
                 box.FocusLost:Connect(function()
-                    safe(o.Callback, box.Text)
+                    used()
+                    if modern and o.ReadValue then
+                        local n=tonumber(box.Text)
+                        if n and n==n and math.abs(n)<math.huge then
+                            safe(o.Callback,box.Text)
+                        else
+                            lib:Notify({Title=tr("輸入錯誤","Invalid input"),Content=tr("請輸入有效數字","Enter a valid number")})
+                        end
+                        box.Text=tostring(o.ReadValue())
+                    else
+                        safe(o.Callback, box.Text)
+                    end
                 end)
 
                 local self = {}
@@ -916,6 +1137,8 @@ do
                     LayoutOrder = 1,
                 }, holder)
                 local nameLbl = label(head, o.Name, UDim2.new(1, -150, 1, 0), UDim2.new(0, 12, 0, 0))
+                local used=attach(tab,holder,nameLbl,o,section,"menu")
+                if modern then head.Size=UDim2.new(1,0,0,48) end
                 local valueLabel = new("TextLabel", {
                     AnchorPoint = Vector2.new(1, 0.5),
                     Position = UDim2.new(1, -28, 0.5, 0),
@@ -1005,6 +1228,7 @@ do
                         round(b, 5)
                         outline(b)
                         b.Activated:Connect(function()
+                            used()
                             current = name
                             open = false
                             render()
@@ -1060,8 +1284,92 @@ do
             return Tab
         end
 
+        if modern then
+            local first=Window:CreateTab("首頁")
+            home=tabs[1]
+            local second=Window:CreateTab("收藏")
+            favorites=tabs[2]
+            local me=Players.LocalPlayer
+            profile=new("Frame",{Size=UDim2.new(1,0,0,78),LayoutOrder=-3,BackgroundColor3=GLASS,
+                BackgroundTransparency=.35,BorderSizePixel=0},home.page)
+            round(profile,12)
+            glassOutline(profile)
+            local avatar=new("ImageLabel",{Image="",BackgroundColor3=C.bg,BorderSizePixel=0,
+                Size=UDim2.fromOffset(52,52),Position=UDim2.fromOffset(12,13)},profile)
+            round(avatar,26)
+            textNode(profile,me.DisplayName,17,UDim2.fromOffset(77,12),UDim2.new(1,-84,0,27))
+            local gameName=textNode(profile,"@"..me.Name,13,UDim2.fromOffset(77,39),UDim2.new(1,-84,0,24),TXT_SUB)
+            task.spawn(function()
+                pcall(function() avatar.Image=Players:GetUserThumbnailAsync(me.UserId,Enum.ThumbnailType.HeadShot,Enum.ThumbnailSize.Size100x100) end)
+            end)
+            task.spawn(function()
+                pcall(function()
+                    local data=game:GetService("MarketplaceService"):GetProductInfoAsync(game.PlaceId)
+                    gameName.Text="@"..me.Name.."   ·   "..data.Name
+                end)
+            end)
+            hint=textNode(home.page,"",14,UDim2.new(),UDim2.new(1,0,0,26),lilac)
+            hint.LayoutOrder=-2
+            empty=textNode(home.page,"",14,UDim2.new(),UDim2.new(1,0,0,56),TXT_SUB)
+            empty.TextWrapped=true
+            empty.TextTruncate=Enum.TextTruncate.None
+            empty.TextXAlignment=Enum.TextXAlignment.Center
+            empty.LayoutOrder=9999
+            refresh=function()
+                local q=search.Text:lower():match("^%s*(.-)%s*$")
+                local finding=q~=""
+                clear.Visible=search.Text~=""
+                local view=finding and home or current
+                heading.Text=finding and tr("搜尋結果","Results") or current.btn.Text
+                for _,t in ipairs(tabs) do t.page.Visible=t==view end
+                profile.Visible=not finding
+                hint.Visible=not finding
+                hint.Text=#recent>0 and tr("最近使用","Recent") or tr("常用功能","Quick access")
+                local count=0
+                for _,it in ipairs(items) do
+                    local dest,order=it.owner.page,it.index
+                    local rank
+                    if finding then
+                        local key=it.id.." "..it.owner.btn.Text.." "..it.title.Text.." "..(it.section and it.section.Text or "")
+                        if key:lower():find(q,1,true) then rank=it.order end
+                    elseif view==favorites and stars[it.id] then
+                        rank=it.order
+                    elseif view==home then
+                        if #recent>0 then
+                            for j,x in ipairs(recent) do if x==it then rank=j break end end
+                        elseif it.id:find("啟用自動點擊",1,true) or it.id:find("點擊間隔",1,true)
+                            or it.id=="修改器/input/速度（輸入數字）" or it.id:find("啟用速度修改",1,true)
+                            or it.id:find("跳躍力（輸入數字）",1,true) then rank=it.order end
+                    end
+                    if rank then
+                        count=count+1
+                        dest,order=view.page,rank
+                    end
+                    if it.holder.Parent~=dest then it.holder.Parent=dest end
+                    it.holder.LayoutOrder=order
+                end
+                empty.Parent=(finding or view==favorites) and view.page or home.page
+                empty.Visible=count==0 and (finding or view==favorites)
+                empty.Text=finding and tr("找不到符合的功能","No matches") or tr("點功能旁的 ☆ 加入收藏","Tap ☆ beside a control to save it")
+            end
+            search:GetPropertyChangedSignal("Text"):Connect(function()
+                if not switching then
+                    refresh()
+                    home.page.CanvasPosition=Vector2.new()
+                end
+            end)
+            function Window:SetLanguage(en)
+                english=en
+                first:SetName(tr("首頁","Home"))
+                second:SetName(tr("收藏","Favorites"))
+                search.PlaceholderText=tr("搜尋功能","Search")
+                refresh()
+            end
+            refresh()
+        end
         -- 開場動畫
         task.defer(function()
+            if refresh then refresh() end
             lib:SetVisibility(true)
         end)
 
