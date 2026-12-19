@@ -1180,7 +1180,9 @@ local EN = {
     ["啟動時自動載入設定"] = "Auto-load Settings on Start",
     ["隱藏選單（會出現可拖曳的小按鈕）"] = "Hide Menu (shows a draggable button)",
     ["遊戲靜音"] = "Mute Game",
-    ["動態背景"] = "Animated Background",
+    ["顯示背景"] = "Show background",
+    ["背景樣式"] = "Background style",
+    ["無法儲存，這次開啟期間仍有效"] = "Session only. File storage unavailable.",
     ["功能名稱改成英文"] = "English Feature Names",
 }
 
@@ -2388,7 +2390,7 @@ SetTab:CreateSection("介面與聲音")
 
 local bgOn = true
 local tBg = SetTab:CreateToggle({
-    Name = "動態背景",
+    Name = "顯示背景", FavoriteKey = "動態背景",
     CurrentValue = true,
     Callback = function(v)
         bgOn = v
@@ -2398,6 +2400,37 @@ local tBg = SetTab:CreateToggle({
     end,
 })
 regToggle("bg", tBg, function() return bgOn end)
+
+do
+    local names={"原版動態","櫻花夜景","星空","純色"}
+    local ids={"original","sakura","stars","solid"}
+    local file="KaiUI2_background_"..tostring(LocalPlayer.UserId)..".txt"
+    local selected=1
+    pcall(function()
+        if isfile(file) then
+            local saved=readfile(file)
+            for i,id in ipairs(ids) do if saved==id then selected=i end end
+        end
+    end)
+    if Window.SetBackgroundStyle then
+        Window:SetBackgroundStyle(ids[selected])
+        SetTab:CreateDropdown({
+            Name="背景樣式",Options=names,CurrentOption={names[selected]},
+            Callback=function(opt)
+                local choice=type(opt)=="table" and opt[1] or opt
+                for i,name in ipairs(names) do
+                    if name==choice then
+                        Window:SetBackgroundStyle(ids[i])
+                        if not bgOn then tBg:Set(true) end
+                        local ok=pcall(function() writefile(file,ids[i]) end)
+                        if not ok then notify(trText("背景樣式"),trText("無法儲存，這次開啟期間仍有效"),3) end
+                        break
+                    end
+                end
+            end
+        })
+    end
+end
 
 local tEnglish = SetTab:CreateToggle({
     Name = "功能名稱改成英文",

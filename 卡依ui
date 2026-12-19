@@ -434,8 +434,88 @@ do
         local bgImg2 = makeBg("BgGif2")
         local bgLoaded, bgWanted = false, true
 
+        -- 同一時間只有原版背景需要逐幀更新。其他主題按需建立、留在本視窗重用。
+        local mode, scenes, shade = "original", {}, nil
+        local sceneHost=modern and new("Frame",{Name="Scenery",Size=UDim2.fromScale(1,1),
+            BackgroundTransparency=1,ZIndex=0,BorderSizePixel=0},main)
+        local function scenery(key)
+            if scenes[key] then return scenes[key] end
+            local pink = key=="sakura"
+            local sky=new("Frame",{Name="Sky_"..key,Size=UDim2.fromScale(1,1),Visible=false,
+                BorderSizePixel=0,BackgroundColor3=C.text,ZIndex=0,ClipsDescendants=true},sceneHost)
+            scenes[key]=sky
+            local function color(a,b,c,d,e,f)
+                if pink then return rgb(a,b,c) end
+                return rgb(d,e,f)
+            end
+            new("UIGradient",{Rotation=85,Color=ColorSequence.new({
+                ColorSequenceKeypoint.new(0,color(40,22,67,9,13,41)),
+                ColorSequenceKeypoint.new(.47,color(124,65,120,30,39,93)),
+                ColorSequenceKeypoint.new(.78,color(219,112,148,69,73,139)),
+                ColorSequenceKeypoint.new(1,color(65,29,80,19,22,59))})},sky)
+            local function shape(x,y,w,h,col,t,angle,r)
+                local item=new("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(x,y),
+                    Size=UDim2.fromOffset(w,h),BorderSizePixel=0,Rotation=angle or 0,
+                    BackgroundColor3=col,BackgroundTransparency=t or 0,Active=false},sky)
+                if r then round(item,r) end
+                return item
+            end
+            local moon=color(255,218,214,199,220,255)
+            for _,d in ipairs({100,79,60,44}) do
+                shape(.845,.325,d,d,moon,d==44 and .16 or .91,0,d/2)
+            end
+            if not pink then shape(.856,.309,41,41,rgb(29,35,81),0,0,21) end
+            for i=1,(pink and 26 or 84) do
+                local x,y=((i*137)%503)/503,((i*i*29+i*59)%439)/600
+                local d=i%7==0 and 3 or (i%2+1)
+                shape(x,y,d,d,moon,.12+(i%6)*.1,45)
+                if i%11==0 then
+                    shape(x,y,1,10,moon,.32,0)
+                    shape(x,y,8,1,moon,.32,0)
+                end
+            end
+            for layer=1,2 do
+                for i=0,8 do
+                    local peak=shape(i/8,.97+.10*layer+.064*math.sin(2.4*i+layer),
+                        160,160,layer==1 and color(77,43,95,36,37,91) or color(46,28,68,15,23,56),0,45,9)
+                    peak.Size=UDim2.fromScale(.36,.48)
+                end
+            end
+            if pink then
+                local petal=rgb(255,168,202)
+                local function blossom(x,y,d)
+                    for k=0,4 do
+                        local a=k*math.pi*.4
+                        local p=shape(x,y,d*.67,d,rgb(255,167+k*9,205+k*6),.12,k*72,d*.34)
+                        p.Position=UDim2.new(x,math.sin(a)*d*.57,y,-math.cos(a)*d*.57)
+                    end
+                    shape(x,y,d*.4,d*.4,rgb(255,225,161),0,0,d*.2)
+                end
+                for _,v in ipairs({{.06,.18,14},{.13,.225,10},{.19,.135,16},{.24,.17,9},
+                    {.95,.16,16},{.99,.265,12},{.93,.84,13},{.88,.93,16},{.98,.79,10}}) do
+                    blossom(v[1],v[2],v[3])
+                end
+                for i=1,21 do
+                    shape(((i*89)%293)/293,((i*43)%197)/197,5,10,petal,.22+(i%4)*.12,25+i*38,4)
+                end
+            end
+            return sky
+        end
+        local function syncBg()
+            local animate = bgWanted and mode=="original"
+            bgImg.Visible=bgLoaded and animate
+            bgImg2.Visible=bgImg.Visible
+            if modern then
+                if bgWanted and (mode=="sakura" or mode=="stars") then scenery(mode) end
+                for key,layer in pairs(scenes) do layer.Visible=bgWanted and key==mode end
+                shade.Visible=bgWanted and mode~="solid"
+                shade.BackgroundTransparency=animate and .22 or .62
+            else
+                setGlass(bgWanted)
+            end
+        end
         if modern then
-            local shade=new("Frame",{Size=UDim2.fromScale(1,1),ZIndex=0,BorderSizePixel=0,
+            shade=new("Frame",{Size=UDim2.fromScale(1,1),ZIndex=0,BorderSizePixel=0,
                 BackgroundColor3=C.text,BackgroundTransparency=.22},main)
             new("UIGradient",{Rotation=35,Color=ColorSequence.new({
                 ColorSequenceKeypoint.new(0,rgb(73,42,80)), ColorSequenceKeypoint.new(.52,C.bg),
@@ -685,9 +765,7 @@ do
                 bgImg.ImageTransparency = baseT
                 bgImg2.ImageTransparency = 1
                 bgLoaded = true
-                bgImg.Visible = bgWanted
-                bgImg2.Visible = bgWanted
-                setGlass(bgWanted)
+                syncBg()
 
                 local frames, cols = o.Frames, o.Cols
                 local fps = o.FPS or 14
@@ -698,7 +776,7 @@ do
                 end
                 -- 每一幀都計算目前在第幾張和第幾張之間，把下一張疊上去慢慢淡入
                 track(game:GetService("RunService").RenderStepped:Connect(function()
-                    if not (shown and bgWanted) then
+                    if not (shown and bgWanted and mode=="original") then
                         return
                     end
                     local pos = ((os.clock() - t0) * fps) % frames
@@ -716,10 +794,14 @@ do
 
         function Window:SetBackgroundEnabled(v)
             bgWanted = v and true or false
-            if bgLoaded then
-                bgImg.Visible = bgWanted
-                bgImg2.Visible = bgWanted
-                setGlass(bgWanted)
+            syncBg()
+        end
+        if modern then
+            function Window:SetBackgroundStyle(key)
+                if key~="original" and key~="sakura" and key~="stars" and key~="solid" then return false end
+                mode=key
+                syncBg()
+                return true
             end
         end
         local tabs = {}
@@ -751,7 +833,7 @@ do
         end
         local function attach(tab,row,title,o,section,kind)
             if not modern then return function() end end
-            local id=tab.key.."/"..kind.."/"..o.Name
+            local id=tab.key.."/"..kind.."/"..(o.FavoriteKey or o.Name)
             local index=row.LayoutOrder
             local holder=new("Frame",{Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,
                 BackgroundTransparency=1,LayoutOrder=index},tab.page)
