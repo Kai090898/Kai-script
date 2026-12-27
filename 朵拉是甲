@@ -1086,6 +1086,16 @@ local EN = {
     ["移動"] = "Movement",
     ["透視（ESP）"] = "ESP",
     ["傳送"] = "Teleport",
+    ["外觀鎖定"] = "Appearance lock",
+    ["鎖定目前外觀"] = "Lock current look",
+    ["鎖定帳號外觀"] = "Lock account look",
+    ["鎖定服裝"] = "Lock classic clothing",
+    ["鎖定飾品"] = "Lock accessories",
+    ["鎖定膚色"] = "Lock skin tone",
+    ["重生後保留鎖定"] = "Keep lock on respawn",
+    ["解除外觀鎖定"] = "Unlock appearance",
+    ["已解除鎖定"] = "Unlocked",
+    ["已鎖定（僅自己可見）"] = "Locked (local only)",
     ["變身"] = "Morph",
     ["位置點"] = "Waypoints",
     ["其他"] = "Misc",
@@ -2075,6 +2085,7 @@ ModTab:CreateButton({
     end,
 })
 
+local function setupMorph()
 -- 變身（只有自己看得到）
 ModTab:CreateSection("變身")
 
@@ -2129,6 +2140,223 @@ ModTab:CreateButton({
     end,
 })
 
+-- 本機外觀鎖定。只複製外觀物件，不替換角色或控制器。
+local look = {}
+do
+    local clothes = {Shirt="ShirtTemplate", Pants="PantsTemplate", ShirtGraphic="Graphic"}
+    local flags = {clothes=true, accessories=true, skin=true, respawn=true}
+    local saved, copies = {}, {}
+    local source, bound, timer, serial, closed = nil, nil, 0, 0, false
+    local function body(p)
+        return p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" and
+            (p.Name=="Head" or p.Name:match("Torso$") or p.Name:match("Arm$")
+            or p.Name:match("Hand$") or p.Name:match("Leg$") or p.Name:match("Foot$"))
+    end
+    local function group(name)
+        if name:match("^Left") then return name:match("Hand$") and "LeftArm" or
+            (name:match("Foot$") and "LeftLeg" or name:gsub("Upper",""):gsub("Lower",""):gsub(" ","")) end
+        if name:match("^Right") then return name:match("Hand$") and "RightArm" or
+            (name:match("Foot$") and "RightLeg" or name:gsub("Upper",""):gsub("Lower",""):gsub(" ","")) end
+        return name=="Head" and "Head" or "Torso"
+    end
+    local function snapshot(model)
+        local s = {wear={}, colors={}, items={}}
+        for _,o in ipairs(model:GetChildren()) do
+            local key = clothes[o.ClassName]
+            if key then
+                s.wear[o.ClassName] = o[key]
+            elseif body(o) then
+                s.colors[o.Name], s.colors[group(o.Name)] = o.Color, o.Color
+            elseif o:IsA("Accessory") and o:FindFirstChild("Handle") then
+                local a = o:Clone()
+                if not a then error("無法複製飾品") end
+                for _,v in ipairs(a:GetDescendants()) do
+                    if v:IsA("LuaSourceContainer") or v.Name=="AccessoryWeld" then v:Destroy() end
+                end
+                table.insert(s.items,a)
+            end
+        end
+        if not next(s.colors) then error("找不到標準角色部件") end
+        return s
+    end
+    local function change(o,key,value)
+        if o[key]~=value then
+            saved[o]={key=key, old=o[key], value=value}
+            o[key]=value
+        end
+    end
+    local function revert(o)
+        local v=saved[o]
+        saved[o]=nil
+        if o[v.key]==v.value then o[v.key]=v.old end
+    end
+    local function clear()
+        for o in pairs(saved) do pcall(revert,o) end
+        for _,o in pairs(copies) do o:Destroy() end
+        copies={}
+        bound=nil
+    end
+    local function stop()
+        serial=serial+1
+        source=nil
+        clear()
+    end
+    local function attach(char,template)
+        local h=template.Handle
+        local point=h:FindFirstChildOfClass("Attachment")
+        local part,anchor
+        if point then
+            for _,p in ipairs(char:GetChildren()) do
+                if body(p) then
+                    local q=p:FindFirstChild(point.Name)
+                    if q and q:IsA("Attachment") then part,anchor=p,q break end
+                end
+            end
+        else
+            part=char:FindFirstChild("Head")
+        end
+        if not part then return end
+        local a=template:Clone()
+        local handle=a.Handle
+        handle.Anchored=false
+        handle.CanCollide=false
+        handle.CanTouch=false
+        handle.CanQuery=false
+        handle.Massless=true
+        handle.LocalTransparencyModifier=0
+        local w=Instance.new("Weld")
+        w.Name="AccessoryWeld"
+        w.Part0,w.Part1=handle,part
+        w.C0=point and point.CFrame or a.AttachmentPoint
+        w.C1=anchor and anchor.CFrame or CFrame.new(0,part.Size.Y/2,0)
+        handle.CFrame=part.CFrame*w.C1*w.C0:Inverse()
+        w.Parent=handle
+        a.Parent=char
+        return a
+    end
+    local function sync()
+        local char=LocalPlayer.Character
+        if not source or not char or not char.Parent or not getHumanoid() then return end
+        if bound~=char then
+            if bound and not flags.respawn then stop() return end
+            clear()
+            bound=char
+        end
+        for o in pairs(saved) do
+            if not o:IsDescendantOf(char) then pcall(revert,o) end
+        end
+        local own,found={},{}
+        for k,o in pairs(copies) do
+            if o.Parent~=char or (o:IsA("Accessory") and
+                (not o:FindFirstChild("Handle") or not o.Handle:FindFirstChild("AccessoryWeld")
+                or not o.Handle.AccessoryWeld.Part1 or o.Handle.AccessoryWeld.Part1.Parent~=char)) then
+                o:Destroy()
+                copies[k]=nil
+            else
+                own[o]=true
+            end
+        end
+        local children=char:GetChildren()
+        local canHide = #source.items == 0
+        if flags.accessories then
+            for i,a in ipairs(source.items) do
+                if not copies[i] then copies[i]=attach(char,a) end
+                if copies[i] then canHide=true end
+            end
+        end
+        for _,o in ipairs(children) do
+            local class=o.ClassName
+            local key=clothes[class]
+            if flags.clothes and key and not own[o] then
+                found[class]=true
+                change(o,key,source.wear[class] or "")
+            elseif flags.skin and body(o) then
+                local color=source.colors[o.Name] or source.colors[group(o.Name)]
+                if color then change(o,"Color",color) end
+            elseif flags.accessories and canHide and o:IsA("Accessory") and not own[o] then
+                for _,p in ipairs(o:GetDescendants()) do
+                    if p:IsA("BasePart") then change(p,"LocalTransparencyModifier",1) end
+                end
+            end
+        end
+        if flags.clothes then
+            for class,value in pairs(source.wear) do
+                local copy=copies[class]
+                if found[class] then
+                    if copy then copy:Destroy() copies[class]=nil end
+                else
+                    copy=copy or Instance.new(class)
+                    if copy[clothes[class]]~=value then copy[clothes[class]]=value end
+                    if copy.Parent~=char then copy.Parent=char end
+                    copies[class]=copy
+                end
+            end
+        end
+    end
+    local function update()
+        local ok,err=pcall(sync)
+        if not ok then stop() notify(trText("外觀鎖定"),tostring(err),4) end
+        return ok
+    end
+    function look.active() return source~=nil end
+    function look.lock(id)
+        if closed then return end
+        serial=serial+1
+        local ticket=serial
+        local model
+        if not id and source then notify(trText("外觀鎖定"),trText("已鎖定（僅自己可見）")) return end
+        local ok,result=pcall(function()
+            local hum=getHumanoid()
+            if not hum then error("請等角色載入完成") end
+            if not id then return snapshot(LocalPlayer.Character) end
+            local rig=hum.RigType
+            local desc=Players:GetHumanoidDescriptionFromUserIdAsync(id)
+            if ticket~=serial then return end
+            model=Players:CreateHumanoidModelFromDescriptionAsync(desc,rig)
+            return snapshot(model)
+        end)
+        if model then model:Destroy() end
+        if ticket~=serial then return end
+        if not ok then notify(trText("外觀鎖定"),tostring(result),4) return end
+        clear()
+        source=result
+        if update() then notify(trText("外觀鎖定"),trText("已鎖定（僅自己可見）")) end
+    end
+    function look.controls()
+        local function button(name,fn)
+            ModTab:CreateButton({Name=name,Callback=fn})
+        end
+        ModTab:CreateSection("外觀鎖定")
+        button("鎖定目前外觀",function() look.lock(nil) end)
+        button("鎖定帳號外觀",function() look.lock(LocalPlayer.UserId) end)
+        local function option(key,name)
+            ModTab:CreateToggle({Name=name,CurrentValue=true,Callback=function(v)
+                flags[key]=v
+                if source and key~="respawn" then clear() update() end
+            end})
+        end
+        option("clothes","鎖定服裝")
+        option("accessories","鎖定飾品")
+        option("skin","鎖定膚色")
+        option("respawn","重生後保留鎖定")
+        button("解除外觀鎖定",function() stop() notify(trText("外觀鎖定"),trText("已解除鎖定")) end)
+    end
+    local removing=LocalPlayer.CharacterRemoving:Connect(function()
+        if flags.respawn then clear() else stop() end
+    end)
+    local heartbeat=RunService.Heartbeat:Connect(function(dt)
+        if not source then return end
+        timer=timer+dt
+        if timer>=0.25 then timer=0 update() end
+    end)
+    table.insert(modifierCleanup,function()
+        closed=true
+        heartbeat:Disconnect()
+        removing:Disconnect()
+        stop()
+    end)
+end
+
 ModTab:CreateButton({
     Name = "變成選擇的玩家外觀",
     Callback = function()
@@ -2140,6 +2368,7 @@ ModTab:CreateButton({
             notify("變身失敗", "請先選擇玩家（或對方已離開）")
             return
         end
+        if look.active() then look.lock(target.UserId) return end
         morphBusy = true
         task.spawn(function()
             -- 先還原成自己的外觀（重置），再套用對方外觀，避免外觀疊在一起
@@ -2161,6 +2390,7 @@ ModTab:CreateButton({
         if morphBusy then
             return
         end
+        if look.active() then look.lock(LocalPlayer.UserId) return end
         morphBusy = true
         task.spawn(function()
             local ok, err = applyAppearance(LocalPlayer.UserId)
@@ -2173,6 +2403,10 @@ ModTab:CreateButton({
         end)
     end,
 })
+
+look.controls()
+end
+setupMorph()
 
 -- 位置點
 ModTab:CreateSection("位置點")
