@@ -212,6 +212,7 @@ local fogOn = false
 local filterOn = false
 local fovOn, fovVal = false, 90
 local boostOn = false
+local paused = false
 local infJumpOn = false
 local flyOn, flyVal = false, 50
 local noclipOn = false
@@ -654,7 +655,7 @@ RunService.Heartbeat:Connect(function()
     end
 
     -- 飛行
-    if flyOn then
+    if flyOn and not paused then
         local root = getRoot()
         local cam = workspace.CurrentCamera
         if root and hum and cam then
@@ -723,7 +724,7 @@ local function getVoidY()
 end
 
 RunService.Heartbeat:Connect(function()
-    if not antiVoidOn then
+    if paused or not antiVoidOn then
         return
     end
     local root = getRoot()
@@ -793,7 +794,7 @@ end)
 
 -- 無限跳
 UIS.JumpRequest:Connect(function()
-    if infJumpOn then
+    if infJumpOn and not paused then
         local hum = getHumanoid()
         if hum then
             hum:ChangeState(Enum.HumanoidStateType.Jumping)
@@ -1134,6 +1135,9 @@ local EN = {
     ["跳躍力（輸入數字）"] = "Jump Power (number)",
     ["預設 50，例如 100"] = "Default 50, e.g. 100",
     ["無限跳"] = "Infinite Jump",
+    ["暫停角色"] = "Pause",
+    ["恢復移動"] = "Resume",
+    ["顯示暫停懸浮鍵"] = "Show floating pause button",
     ["解鎖跳躍"] = "Unlock Jump",
     ["啟用亮度修改"] = "Brightness Modifier",
     ["亮度（輸入數字）"] = "Brightness (number)",
@@ -1402,6 +1406,132 @@ end)
 -- ---------- 修改器 ----------
 local ModTab = Window:CreateTab("修改器")
 
+local modifierCleanup = {}
+do
+    local env = (getgenv and getgenv()) or shared
+    if type(env.KaiModifierCleanup) == "function" then env.KaiModifierCleanup() end
+    local function cleanup()
+        for _, fn in ipairs(modifierCleanup) do fn() end
+        table.clear(modifierCleanup)
+        if env.KaiModifierCleanup == cleanup then env.KaiModifierCleanup = nil end
+    end
+    env.KaiModifierCleanup = cleanup
+    UI:OnClose(cleanup)
+end
+
+-- 獨立懸浮鍵，主視窗最小化後也能解除暫停
+do
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "KaiCharacterPause"
+    gui.ResetOnSpawn = false
+    gui.DisplayOrder = 99999
+    gui.Enabled = false
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.fromOffset(106, 46)
+    button.Position = UDim2.new(0.82, -53, 0.36, -23)
+    button.TextSize = 15
+    button.Font = Enum.Font.GothamBold
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.Parent = gui
+    Instance.new("UICorner", button).CornerRadius = UDim.new(0, 15)
+    parentSafe(gui)
+
+    local root, hum, pose, rotation, step, died
+    local drag, origin, start, moved
+    local function paint()
+        button.Text = paused and trText("恢復移動") or trText("暫停角色")
+        button.BackgroundColor3 = paused and Color3.fromRGB(176, 57, 84) or Color3.fromRGB(81, 65, 170)
+    end
+    addLang({SetName = paint}, "暫停角色")
+    paint()
+    local function release()
+        paused = false
+        if step then step:Disconnect() step = nil end
+        if died then died:Disconnect() died = nil end
+        if root and root.Parent then
+            root.Anchored = false
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end
+        if hum and hum.Parent then hum.AutoRotate = rotation end
+        root, hum, pose = nil, nil, nil
+        paint()
+    end
+    local function hold()
+        if getRoot() ~= root or getHumanoid() ~= hum or hum.Health <= 0 then
+            release()
+            return
+        end
+        root.Anchored = true
+        root.CFrame = pose
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        hum.AutoRotate = false
+        hum.Jump = false
+        if flyBV then flyBV.Velocity = Vector3.zero end
+    end
+    local function toggle()
+        if paused then release() return end
+        local r, h = getRoot(), getHumanoid()
+        if not r or not h or h.Health <= 0 or h.SeatPart or r.Anchored then
+            notify(trText("暫停角色"), useEnglish and "Wait for spawn, unseat or unlock first" or "請等角色就緒、離座或原有固定解除後再按")
+            return
+        end
+        root, hum, pose, rotation = r, h, r.CFrame, h.AutoRotate
+        paused = true
+        died = h.Died:Connect(release)
+        step = RunService.Heartbeat:Connect(hold)
+        hold()
+        paint()
+    end
+    local touch, mouse = Enum.UserInputType.Touch, Enum.UserInputType.MouseButton1
+    button.InputBegan:Connect(function(input)
+        if drag or (input.UserInputType ~= touch and input.UserInputType ~= mouse) then return end
+        drag, origin, start, moved = input, input.Position, button.AbsolutePosition - gui.AbsolutePosition, false
+    end)
+    local move = UIS.InputChanged:Connect(function(input)
+        if not drag then return end
+        if input ~= drag and not (drag.UserInputType == mouse and input.UserInputType == Enum.UserInputType.MouseMovement) then return end
+        local delta = input.Position - origin
+        if not moved and delta.Magnitude < 8 then return end
+        moved = true
+        local limit = gui.AbsoluteSize - button.AbsoluteSize
+        button.Position = UDim2.fromOffset(math.clamp(start.X + delta.X, 0, math.max(0,limit.X)),
+            math.clamp(start.Y + delta.Y, 0, math.max(0,limit.Y)))
+    end)
+    local finish = UIS.InputEnded:Connect(function(input)
+        if input ~= drag then return end
+        drag = nil
+        if gui.Enabled and not moved and input.UserInputState == Enum.UserInputState.End then toggle() end
+    end)
+    local resized = gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        drag = nil
+        button.Position = UDim2.new(0.82, -53, 0.36, -23)
+    end)
+    local lost = UIS.WindowFocusReleased:Connect(function() drag = nil end)
+    local removing = LocalPlayer.CharacterRemoving:Connect(function() drag = nil release() end)
+    ModTab:CreateSection("暫停角色")
+    ModTab:CreateToggle({
+        Name = "顯示暫停懸浮鍵",
+        CurrentValue = false,
+        Callback = function(v)
+            drag = nil
+            if not v then release() end
+            gui.Enabled = v
+        end,
+    })
+    table.insert(modifierCleanup, function()
+        drag = nil
+        release()
+        move:Disconnect()
+        finish:Disconnect()
+        resized:Disconnect()
+        lost:Disconnect()
+        removing:Disconnect()
+        gui:Destroy()
+    end)
+end
+
 -- 速度
 ModTab:CreateSection("速度")
 
@@ -1487,7 +1617,7 @@ local tInfJump = ModTab:CreateToggle({
 })
 regToggle("infJump", tInfJump, function() return infJumpOn end)
 
--- 解鎖跳躍：獲授權的 Studio 測試環境
+-- 解鎖跳躍
 do
     local active = false
     local saved = setmetatable({}, {__mode = "k"})
@@ -1508,34 +1638,25 @@ do
         if not saved[hum] then
             saved[hum] = {enabled = hum:GetStateEnabled(Enum.HumanoidStateType.Jumping), power = hum.JumpPower, height = hum.JumpHeight}
         end
-        hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+        if not hum:GetStateEnabled(Enum.HumanoidStateType.Jumping) then
+            hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+        end
         if hum.UseJumpPower then
             if hum.JumpPower <= 0 then hum.JumpPower = 50 end
         else
             if hum.JumpHeight <= 0 then hum.JumpHeight = 7.2 end
         end
     end
-    local tUnlockJump
-    tUnlockJump = ModTab:CreateToggle({
+    ModTab:CreateToggle({
         Name = "解鎖跳躍",
         CurrentValue = false,
         Callback = function(v)
-            if v and not RunService:IsStudio() then
-                notify("解鎖跳躍", "此功能僅供 Roblox Studio 測試")
-                task.defer(function() tUnlockJump:Set(false) end)
-                return
-            end
             active = v
             if v then apply() else restore() end
         end,
     })
-    local connection = LocalPlayer.CharacterAdded:Connect(function(char)
-        if active then
-            char:WaitForChild("Humanoid", 10)
-            apply()
-        end
-    end)
-    UI:OnClose(function()
+    local connection = RunService.Heartbeat:Connect(apply)
+    table.insert(modifierCleanup, function()
         active = false
         connection:Disconnect()
         restore()
