@@ -516,7 +516,9 @@ local function createEspHighlight()
     return hl
 end
 
+local hideOthers = false
 local function updateEsp()
+    if hideOthers then return end
     local myRoot = getRoot()
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer then
@@ -1080,6 +1082,7 @@ local EN = {
     ["速度"] = "Speed",
     ["跳躍"] = "Jump",
     ["畫面"] = "Visuals",
+    ["隱藏其他玩家"] = "Hide other players",
     ["移動"] = "Movement",
     ["透視（ESP）"] = "ESP",
     ["傳送"] = "Teleport",
@@ -1666,6 +1669,106 @@ end
 
 -- 畫面
 ModTab:CreateSection("畫面")
+-- 本機隱藏其他玩家，保留每個物件原本的顯示設定
+do
+    local tracked = {}
+    local joined, leaving
+    local function watchCharacter(char)
+        local saved = {}
+        local alive = true
+        local function hide(obj)
+            if not alive or saved[obj] then return end
+            local prop, value
+            if obj:IsA("BasePart") then
+                prop, value = "LocalTransparencyModifier", 1
+            elseif obj:IsA("Decal") or obj:IsA("Texture") then
+                prop, value = "Transparency", 1
+            elseif obj:IsA("Humanoid") then
+                prop, value = "DisplayDistanceType", Enum.HumanoidDisplayDistanceType.None
+            elseif obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") or obj:IsA("Highlight")
+                or obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+                or obj:IsA("Light") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+                prop, value = "Enabled", false
+            else
+                return
+            end
+            local state = {prop=prop, old=obj[prop], hidden=value}
+            saved[obj] = state
+            obj[prop] = value
+            state.conn = obj:GetPropertyChangedSignal(prop):Connect(function()
+                if saved[obj] == state and obj[prop] ~= value then
+                    state.old = obj[prop]
+                    obj[prop] = value
+                end
+            end)
+        end
+        local function restore(obj)
+            local state = saved[obj]
+            if not state then return end
+            saved[obj] = nil
+            state.conn:Disconnect()
+            if obj[state.prop] == state.hidden then obj[state.prop] = state.old end
+        end
+        local added = char.DescendantAdded:Connect(hide)
+        local removed = char.DescendantRemoving:Connect(restore)
+        for _, obj in ipairs(char:GetDescendants()) do hide(obj) end
+        return function()
+            alive = false
+            added:Disconnect()
+            removed:Disconnect()
+            for obj in pairs(saved) do restore(obj) end
+        end
+    end
+    local function untrack(player)
+        local t = tracked[player]
+        if not t then return end
+        tracked[player] = nil
+        t.spawn:Disconnect()
+        t.remove:Disconnect()
+        if t.restore then t.restore() end
+    end
+    local function track(player)
+        if not hideOthers or player == LocalPlayer or tracked[player] then return end
+        local t = {}
+        tracked[player] = t
+        local function attach(char)
+            if tracked[player] ~= t or t.char == char then return end
+            if t.restore then t.restore() end
+            t.char = char
+            t.restore = watchCharacter(char)
+        end
+        t.spawn = player.CharacterAdded:Connect(attach)
+        t.remove = player.CharacterRemoving:Connect(function(char)
+            if t.char == char then
+                t.restore()
+                t.char, t.restore = nil, nil
+            end
+        end)
+        if player.Character then attach(player.Character) end
+    end
+    local function setHidden(v)
+        if hideOthers == v then return end
+        hideOthers = v
+        if v then
+            clearEsp()
+            joined = Players.PlayerAdded:Connect(track)
+            leaving = Players.PlayerRemoving:Connect(untrack)
+            for _, player in ipairs(Players:GetPlayers()) do track(player) end
+        else
+            joined:Disconnect()
+            leaving:Disconnect()
+            for player in pairs(tracked) do untrack(player) end
+        end
+    end
+    local toggle = ModTab:CreateToggle({
+        Name = "隱藏其他玩家",
+        CurrentValue = false,
+        Callback = setHidden,
+    })
+    regToggle("hideOthers", toggle, function() return hideOthers end)
+    table.insert(modifierCleanup, function() setHidden(false) end)
+end
+
 
 local tBright = ModTab:CreateToggle({
     Name = "啟用亮度修改",
