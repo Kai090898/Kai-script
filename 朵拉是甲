@@ -250,12 +250,68 @@ local function getRoot()
     return char and char:FindFirstChild("HumanoidRootPart")
 end
 
+-- 只在第一次寫入前保存實際值。角色或相機更換時，先還原舊物件。
+do
+    local slots = {}
+    local function write(key, obj, value)
+        local old = slots[key]
+        if old and (old.obj ~= obj or value == nil) then
+            slots[key] = nil
+            pcall(function() old.obj[key] = old.value end)
+        end
+        if obj and value ~= nil then
+            if not slots[key] then slots[key] = {obj=obj, value=obj[key]} end
+            if obj[key] ~= value then obj[key] = value end
+        end
+    end
+    local function baseline(key, obj)
+        local slot = slots[key]
+        if slot and slot.obj == obj then return slot.value end
+        return obj[key]
+    end
+    local jumpState
+    function orig.character(h)
+        write("WalkSpeed", h, speedOn and speedVal or nil)
+        if jumpState and (not orig.unlock or jumpState.h ~= h) then
+            pcall(function() jumpState.h:SetStateEnabled(Enum.HumanoidStateType.Jumping, jumpState.enabled) end)
+            jumpState = nil
+        end
+        local power, height
+        if h and orig.unlock then
+            local state = Enum.HumanoidStateType.Jumping
+            if not jumpState then jumpState = {h=h, enabled=h:GetStateEnabled(state)} end
+            if not h:GetStateEnabled(state) then h:SetStateEnabled(state, true) end
+            if not jumpOn then
+                if baseline("UseJumpPower", h) then
+                    if baseline("JumpPower", h) <= 0 then power = 50 end
+                elseif baseline("JumpHeight", h) <= 0 then
+                    height = 7.2
+                end
+            end
+        end
+        if jumpOn then power = jumpVal end
+        write("UseJumpPower", h, jumpOn and true or nil)
+        write("JumpPower", h, power)
+        write("JumpHeight", h, height)
+    end
+    function orig.world()
+        write("Brightness", Lighting, brightOn and brightVal or nil)
+        write("Gravity", workspace, gravOn and gravVal or nil)
+    end
+    function orig.camera()
+        write("FieldOfView", workspace.CurrentCamera, fovOn and fovVal or nil)
+    end
+end
+
 -- ----- 去霧 -----
 local function applyNoFog()
     Lighting.FogStart = 1e9
     Lighting.FogEnd = 1e9
     for _, v in ipairs(Lighting:GetChildren()) do
         if v:IsA("Atmosphere") then
+            if orig.atmos and not orig.atmos[v] then
+                orig.atmos[v] = {Density=v.Density, Haze=v.Haze}
+            end
             v.Density = 0
             v.Haze = 0
         end
@@ -286,7 +342,7 @@ local function restoreFog()
             end
         end
     end
-    orig.atmos = nil
+    orig.atmos, orig.FogStart, orig.FogEnd = nil, nil, nil
 end
 
 -- ----- 去濾鏡 -----
@@ -319,11 +375,14 @@ end
 -- ----- FPS 提升 -----
 local boostClasses = {"ParticleEmitter", "Trail", "Beam", "Smoke", "Fire", "Sparkles"}
 
+orig.hiddenEffects = setmetatable({}, {__mode="k"})
 local function boostCheck(v)
+    if not boostOn then return end
     for _, c in ipairs(boostClasses) do
         if v:IsA(c) then
             if boostOrig[v] == nil then
-                boostOrig[v] = v.Enabled
+                local state = orig.hiddenEffects[v]
+                if state then boostOrig[v] = state.old else boostOrig[v] = v.Enabled end
             end
             v.Enabled = false
             return
@@ -358,10 +417,14 @@ local function boostStop()
         end
     end)
     for v, e in pairs(boostOrig) do
-        if v.Parent then
+        local state = orig.hiddenEffects[v]
+        if state then
+            state.old = e
+        elseif v.Parent then
             v.Enabled = e
         end
     end
+    orig.Quality, orig.Shadows = nil, nil
     boostOrig = {}
 end
 
@@ -425,36 +488,21 @@ local function stopFly()
 end
 
 -- ----- 穿牆 -----
-local function restoreNoclip()
-    for p in pairs(noclipParts) do
-        if p.Parent then
-            p.CanCollide = true
-        end
+local ANTI_FLING_TRANSPARENCY = 0.6
+local function restoreNoclip(force)
+    if not force and (noclipOn or antiFlingOn) then return end
+    for part, value in pairs(noclipParts) do
+        pcall(function() part.CanCollide = value end)
     end
     noclipParts = {}
 end
 
--- ----- 防被撞飛（角色透明、別人碰不到） -----
-local ANTI_FLING_TRANSPARENCY = 0.6
-
 local function restoreAntiFling()
-    for p in pairs(antiFlingParts) do
-        if p.Parent then
-            -- 如果穿牆還開著，碰撞交給穿牆處理
-            if not noclipOn then
-                p.CanCollide = true
-            end
-        end
+    for part, value in pairs(antiFlingParts) do
+        pcall(function() part.LocalTransparencyModifier = value end)
     end
     antiFlingParts = {}
-    local char = LocalPlayer.Character
-    if char then
-        for _, p in ipairs(char:GetDescendants()) do
-            if p:IsA("BasePart") then
-                p.LocalTransparencyModifier = 0
-            end
-        end
-    end
+    restoreNoclip()
 end
 
 -- ----- 玩家透視（ESP）-----
@@ -637,24 +685,9 @@ end
 -- 每幀套用數值（遊戲把數值改回去時會自動再改回來）
 RunService.Heartbeat:Connect(function()
     local hum = getHumanoid()
-    if hum then
-        if speedOn then
-            hum.WalkSpeed = speedVal
-        end
-        if jumpOn then
-            hum.UseJumpPower = true
-            hum.JumpPower = jumpVal
-        end
-    end
-    if brightOn then
-        Lighting.Brightness = brightVal
-    end
-    if fogOn then
-        applyNoFog()
-    end
-    if gravOn then
-        workspace.Gravity = gravVal
-    end
+    orig.character(hum)
+    orig.world()
+    if fogOn then applyNoFog() end
 
     -- 飛行
     if flyOn and not paused then
@@ -682,9 +715,7 @@ end)
 
 -- 視野（相機每幀更新，所以放在 RenderStepped）
 RunService.RenderStepped:Connect(function()
-    if fovOn and workspace.CurrentCamera then
-        workspace.CurrentCamera.FieldOfView = fovVal
-    end
+    orig.camera()
 end)
 
 -- 穿牆 / 防被撞飛
@@ -698,17 +729,10 @@ RunService.Stepped:Connect(function()
     end
     for _, p in ipairs(char:GetDescendants()) do
         if p:IsA("BasePart") then
-            if p.CanCollide then
-                if noclipOn then
-                    noclipParts[p] = true
-                end
-                if antiFlingOn then
-                    antiFlingParts[p] = true
-                end
-                p.CanCollide = false
-            end
-            -- 防被撞飛：角色半透明（只有自己看得到），讓你知道已開啟
+            if noclipParts[p] == nil then noclipParts[p] = p.CanCollide end
+            if p.CanCollide then p.CanCollide = false end
             if antiFlingOn and p.Name ~= "HumanoidRootPart" then
+                if antiFlingParts[p] == nil then antiFlingParts[p] = p.LocalTransparencyModifier end
                 p.LocalTransparencyModifier = ANTI_FLING_TRANSPARENCY
             end
         end
@@ -760,28 +784,17 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
--- ----- 重生後自動恢復 -----
--- 速度、跳躍、重力、視野、飛行、穿牆、防被撞飛本來就是每幀重新套用，
--- 這裡負責清掉舊角色留下的殘留狀態，讓新角色一出生就乾淨地套用
-LocalPlayer.CharacterAdded:Connect(function(char)
-    flyBV = nil
-    noclipParts = {}
-    antiFlingParts = {}
+-- 重生時先釋放舊角色，下一幀會對新角色重新取樣
+function orig.releaseParts()
+    restoreNoclip(true)
+    restoreAntiFling()
+end
+LocalPlayer.CharacterRemoving:Connect(function()
+    orig.character(nil)
+    orig.releaseParts()
+    if flyBV then flyBV:Destroy() flyBV = nil end
     safePos = nil
     lastSafeSave = 0
-
-    local hum = char:WaitForChild("Humanoid", 10)
-    local root = char:WaitForChild("HumanoidRootPart", 10)
-    if not (hum and root) then
-        return
-    end
-    if speedOn then
-        hum.WalkSpeed = speedVal
-    end
-    if jumpOn then
-        hum.UseJumpPower = true
-        hum.JumpPower = jumpVal
-    end
 end)
 
 -- 濾鏡可能中途被遊戲新增，所以定時檢查
@@ -1424,7 +1437,10 @@ do
     local env = (getgenv and getgenv()) or shared
     if type(env.KaiModifierCleanup) == "function" then env.KaiModifierCleanup() end
     local function cleanup()
-        for _, fn in ipairs(modifierCleanup) do fn() end
+        for _, fn in ipairs(modifierCleanup) do
+            local ok, err = pcall(fn)
+            if not ok then warn(err) end
+        end
         table.clear(modifierCleanup)
         if env.KaiModifierCleanup == cleanup then env.KaiModifierCleanup = nil end
     end
@@ -1545,6 +1561,25 @@ do
     end)
 end
 
+-- 關閉主介面或重新載入時，先讓所有持續寫入的功能停止。
+table.insert(modifierCleanup, function()
+    speedOn, jumpOn, orig.unlock, infJumpOn = false, false, false, false
+    brightOn, gravOn, fovOn, fogOn, filterOn = false, false, false, false, false
+    noclipOn, antiFlingOn, flyOn, antiVoidOn = false, false, false, false
+    clickTpOn, antiAfkOn, espTextOn, espHlOn = false, false, false, false
+    boostOn, muteOn = false, false
+    orig.character(nil)
+    orig.camera()
+    orig.world()
+    orig.releaseParts()
+    if flyBV then stopFly() end
+    restoreFog()
+    restoreFilters()
+    boostStop()
+    muteStop()
+    clearEsp()
+end)
+
 -- 速度
 ModTab:CreateSection("速度")
 
@@ -1553,14 +1588,7 @@ local tSpeed = ModTab:CreateToggle({
     CurrentValue = false,
     Callback = function(v)
         speedOn = v
-        local hum = getHumanoid()
-        if v then
-            if hum then orig.WalkSpeed = hum.WalkSpeed end
-        else
-            if hum and orig.WalkSpeed then
-                hum.WalkSpeed = orig.WalkSpeed
-            end
-        end
+        orig.character(getHumanoid())
     end,
 })
 regToggle("speedOn", tSpeed, function() return speedOn end)
@@ -1589,18 +1617,7 @@ local tJump = ModTab:CreateToggle({
     CurrentValue = false,
     Callback = function(v)
         jumpOn = v
-        local hum = getHumanoid()
-        if v then
-            if hum then
-                orig.UseJumpPower = hum.UseJumpPower
-                orig.JumpPower = hum.JumpPower
-            end
-        else
-            if hum and orig.JumpPower then
-                hum.UseJumpPower = orig.UseJumpPower
-                hum.JumpPower = orig.JumpPower
-            end
-        end
+        orig.character(getHumanoid())
     end,
 })
 regToggle("jumpOn", tJump, function() return jumpOn end)
@@ -1631,51 +1648,14 @@ local tInfJump = ModTab:CreateToggle({
 regToggle("infJump", tInfJump, function() return infJumpOn end)
 
 -- 解鎖跳躍
-do
-    local active = false
-    local saved = setmetatable({}, {__mode = "k"})
-    local function restore()
-        for hum, old in pairs(saved) do
-            if hum.Parent then
-                hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, old.enabled)
-                hum.JumpPower = old.power
-                hum.JumpHeight = old.height
-            end
-        end
-        table.clear(saved)
-    end
-    local function apply()
-        if not active then return end
-        local hum = getHumanoid()
-        if not hum then return end
-        if not saved[hum] then
-            saved[hum] = {enabled = hum:GetStateEnabled(Enum.HumanoidStateType.Jumping), power = hum.JumpPower, height = hum.JumpHeight}
-        end
-        if not hum:GetStateEnabled(Enum.HumanoidStateType.Jumping) then
-            hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
-        end
-        if hum.UseJumpPower then
-            if hum.JumpPower <= 0 then hum.JumpPower = 50 end
-        else
-            if hum.JumpHeight <= 0 then hum.JumpHeight = 7.2 end
-        end
-    end
-    ModTab:CreateToggle({
-        Name = "解鎖跳躍",
-        CurrentValue = false,
-        Callback = function(v)
-            active = v
-            if v then apply() else restore() end
-        end,
-    })
-    local connection = RunService.Heartbeat:Connect(apply)
-    table.insert(modifierCleanup, function()
-        active = false
-        connection:Disconnect()
-        restore()
-    end)
-end
-
+ModTab:CreateToggle({
+    Name = "解鎖跳躍",
+    CurrentValue = false,
+    Callback = function(v)
+        orig.unlock = v
+        orig.character(getHumanoid())
+    end,
+})
 
 -- 畫面
 ModTab:CreateSection("畫面")
@@ -1704,6 +1684,7 @@ do
             end
             local state = {prop=prop, old=obj[prop], hidden=value}
             saved[obj] = state
+            if prop == "Enabled" then orig.hiddenEffects[obj] = state end
             obj[prop] = value
             state.conn = obj:GetPropertyChangedSignal(prop):Connect(function()
                 if saved[obj] == state and obj[prop] ~= value then
@@ -1717,6 +1698,8 @@ do
             if not state then return end
             saved[obj] = nil
             state.conn:Disconnect()
+            orig.hiddenEffects[obj] = nil
+            if boostOrig[obj] ~= nil then return end
             if obj[state.prop] == state.hidden then obj[state.prop] = state.old end
         end
         local added = char.DescendantAdded:Connect(hide)
@@ -1785,11 +1768,7 @@ local tBright = ModTab:CreateToggle({
     CurrentValue = false,
     Callback = function(v)
         brightOn = v
-        if v then
-            orig.Brightness = Lighting.Brightness
-        elseif orig.Brightness then
-            Lighting.Brightness = orig.Brightness
-        end
+        orig.world()
     end,
 })
 regToggle("brightOn", tBright, function() return brightOn end)
@@ -1814,6 +1793,7 @@ local tFog = ModTab:CreateToggle({
     Name = "去霧",
     CurrentValue = false,
     Callback = function(v)
+        if fogOn == v then return end
         fogOn = v
         if v then
             saveFog()
@@ -1828,6 +1808,7 @@ local tFilter = ModTab:CreateToggle({
     Name = "去濾鏡",
     CurrentValue = false,
     Callback = function(v)
+        if filterOn == v then return end
         filterOn = v
         if v then
             pcall(disableFilters)
@@ -1843,12 +1824,7 @@ local tFov = ModTab:CreateToggle({
     CurrentValue = false,
     Callback = function(v)
         fovOn = v
-        local cam = workspace.CurrentCamera
-        if v then
-            if cam then orig.FOV = cam.FieldOfView end
-        elseif cam and orig.FOV then
-            cam.FieldOfView = orig.FOV
-        end
+        orig.camera()
     end,
 })
 regToggle("fovOn", tFov, function() return fovOn end)
@@ -1873,6 +1849,7 @@ local tBoost = ModTab:CreateToggle({
     Name = "FPS 提升（關陰影、降畫質、關特效）",
     CurrentValue = false,
     Callback = function(v)
+        if boostOn == v then return end
         boostOn = v
         if v then
             pcall(boostStart)
@@ -1890,6 +1867,7 @@ local tFly = ModTab:CreateToggle({
     Name = "啟用飛行",
     CurrentValue = false,
     Callback = function(v)
+        if flyOn == v then return end
         flyOn = v
         if not v then
             stopFly()
@@ -1918,6 +1896,7 @@ local tNoclip = ModTab:CreateToggle({
     Name = "穿牆（Noclip）",
     CurrentValue = false,
     Callback = function(v)
+        if noclipOn == v then return end
         noclipOn = v
         if not v then
             restoreNoclip()
@@ -1930,6 +1909,7 @@ local tAntiFling = ModTab:CreateToggle({
     Name = "防被撞飛（角色透明、別人碰不到）",
     CurrentValue = false,
     Callback = function(v)
+        if antiFlingOn == v then return end
         antiFlingOn = v
         if not v then
             restoreAntiFling()
@@ -1956,11 +1936,7 @@ local tGrav = ModTab:CreateToggle({
     CurrentValue = false,
     Callback = function(v)
         gravOn = v
-        if v then
-            orig.Gravity = workspace.Gravity
-        elseif orig.Gravity then
-            workspace.Gravity = orig.Gravity
-        end
+        orig.world()
     end,
 })
 regToggle("gravOn", tGrav, function() return gravOn end)
@@ -2911,6 +2887,7 @@ local tMute = SetTab:CreateToggle({
     Name = "遊戲靜音",
     CurrentValue = false,
     Callback = function(v)
+        if muteOn == v then return end
         muteOn = v
         if v then
             pcall(muteStart)
