@@ -653,6 +653,36 @@ do
         round(float, 22)
         outline(float, modern and rose or Color3.fromRGB(90, 90, 90))
         pressFx(float, 0.88)
+        -- 選用頭像。保留底下的文字按鈕，圖片無法載入時仍可操作。
+        local btn, picture = float, cfg.FloatImage
+        local getIcon = getcustomasset or getsynasset
+        if picture and writefile and getIcon then
+            task.spawn(function()
+                local ok, asset = pcall(function()
+                    local function valid(data)
+                        return type(data) == "string" and #data == picture.Bytes
+                            and data:sub(1, 8) == string.char(137,80,78,71,13,10,26,10)
+                    end
+                    local cached
+                    if isfile and readfile and isfile(picture.CacheName) then
+                        cached = readfile(picture.CacheName)
+                    end
+                    if not valid(cached) then
+                        local data = game:HttpGet(picture.Url)
+                        if not valid(data) then return end
+                        writefile(picture.CacheName, data)
+                    end
+                    return getIcon(picture.CacheName)
+                end)
+                if not ok or type(asset) ~= "string" or asset == "" or closed or not btn.Parent then return end
+                local icon = new("ImageLabel", {
+                    Name = "FloatAvatar", Image = asset, Active = false,
+                    BackgroundTransparency = 1, ZIndex = btn.ZIndex or 1,
+                    Size = UDim2.new(1, -2, 1, -2), Position = UDim2.fromOffset(1, 1),
+                }, btn)
+                round(icon, 21)
+            end)
+        end
 
         minBtn.Activated:Connect(function()
             lib:SetVisibility(false)

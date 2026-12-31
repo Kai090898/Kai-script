@@ -1062,6 +1062,10 @@ end
 local Window = UI:CreateWindow({
     Name = "卡依腳本",
     Theme = "kai2",
+    FloatImage = {
+        Url = "https://raw.githubusercontent.com/Kai090898/Kai-script/refs/heads/main/kai_float.png",
+        CacheName = "KaiUI_avatar_v1.png", Bytes = 43604,
+    },
 })
 
 -- 動態背景（圖片放在 GitHub：kai_bg.png，12 幀拼成 3 欄 x 4 列）
