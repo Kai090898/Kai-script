@@ -684,6 +684,36 @@ do
             end)
         end
 
+        -- 使用個人資料頭像，等圖片載入後才遮住備用圖。
+        if picture and picture.PlayerHeadShot then
+            task.spawn(function()
+                local id = Players.LocalPlayer.UserId
+                for attempt = 1, 4 do
+                    if closed or not btn.Parent then return end
+                    local ok, url, ready = pcall(function()
+                        return Players:GetUserThumbnailAsync(id, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+                    end)
+                    if closed or not btn.Parent then return end
+                    if ok and ready and type(url) == "string" and url ~= "" then
+                        local face = new("ImageLabel", {
+                            Name = "PlayerHeadShot", Active = false, Visible = false,
+                            BackgroundColor3 = C.bg, ZIndex = (btn.ZIndex or 1) + 1,
+                            Size = UDim2.new(1, -2, 1, -2), Position = UDim2.fromOffset(1, 1),
+                        }, btn)
+                        round(face, 21)
+                        local function reveal()
+                            face.Visible = face.IsLoaded
+                        end
+                        face:GetPropertyChangedSignal("IsLoaded"):Connect(reveal)
+                        face.Image = url
+                        reveal()
+                        return
+                    end
+                    if attempt < 4 then task.wait(attempt) end
+                end
+            end)
+        end
+
         minBtn.Activated:Connect(function()
             lib:SetVisibility(false)
         end)

@@ -1063,6 +1063,7 @@ local Window = UI:CreateWindow({
     Name = "卡依腳本",
     Theme = "kai2",
     FloatImage = {
+        PlayerHeadShot = true,
         Url = "https://raw.githubusercontent.com/Kai090898/Kai-script/refs/heads/main/kai_float.png",
         CacheName = "KaiUI_avatar_v1.png", Bytes = 43604,
     },
